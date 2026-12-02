@@ -8,7 +8,7 @@ Endpoints:
   POST /deliver               — send ready bundles to Discord + log to Notion
   POST /discord/interactions  — Discord button interaction webhook
   GET  /health                — liveness check
-  GET  /stats                 — job counts by status
+  GET  /stats                 — pipeline job counts by status and application counts by status
   POST /jobs/score            — score one job (text or URL) without storing it
   POST /jobs/generate         — generate a bundle for one job into .pending/
   GET  /jobs                  — filtered job listing
@@ -32,6 +32,13 @@ Company watchlist (public ATS job boards the scrape phase polls):
   POST /watchlist             — watch a board
   GET  /watchlist             — watched companies with their last poll results
   DELETE /watchlist/{id}      — stop watching a board
+
+Applications (application status next to the pipeline status, with dated history):
+  POST /applications                      — register an application (existing job or a hand-prepared one)
+  POST /applications/{id}/status          — record a status change
+  GET  /applications                      — filtered listing
+  GET  /applications/unregistered-folders — recent folders that no application points to
+  GET  /applications/{id}                 — one application with its history
 
 Without LLM keys, /score, /generate, /jobs/score and /jobs/generate return 503.
 All routes except /health and /discord/interactions (Ed25519-verified)
@@ -61,8 +68,14 @@ from src.config import get as get_config
 import src.database as db
 from src.logger import audit, get_logger
 from src.api_models import (
+    APP_STATUS_PATTERN,
     COUNTRY_PATTERN,
     CV_TEMPLATE_NAME,
+    PRIORITY_PATTERN,
+    ApplicationEvent,
+    ApplicationListResponse,
+    ApplicationSummary,
+    ApplicationWithHistory,
     BoardCandidate,
     DetectRequest,
     DetectResponse,
@@ -83,6 +96,8 @@ from src.api_models import (
     JobSummary,
     JobToScore,
     PrefilterResponse,
+    RegisterRequest,
+    RegisterResponse,
     ResolvedJob,
     ResolveResponse,
     ScoreOutcome,
@@ -91,6 +106,10 @@ from src.api_models import (
     ScoresRequest,
     ScoresResponse,
     ScoringContext,
+    StatusRequest,
+    StatusResponse,
+    UnregisteredFolder,
+    UnregisteredFoldersResponse,
     WatchedCompany,
     WatchlistResponse,
     WatchRequest,
@@ -126,7 +145,7 @@ from src.scrapers import ats
 from src.scrapers.single_url import JobFetchError, _download, fetch_job_posting, linkedin_job_id
 from src.utils.jd_sanitizer import sanitize_jd
 from src.utils.locks import PhaseBusy, phase_lock
-from src.utils.sanitize import sanitize_job
+from src.utils.sanitize import normalize_content, sanitize_job, sanitize_url
 
 log = get_logger(__name__)
 
@@ -178,9 +197,10 @@ def stats():
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
         rows = conn.execute(
-            "SELECT status, COUNT(*) as count FROM jobs GROUP BY status"
+            "SELECT status, COUNT(*) as count FROM jobs WHERE source != ? GROUP BY status", (db.MANUAL_SOURCE,)
         ).fetchall()
-    return {"jobs": {row["status"]: row["count"] for row in rows}}
+        by_application_status = db.count_by_application_status(conn)
+    return {"jobs": {row["status"]: row["count"] for row in rows}, "by_application_status": by_application_status}
 
 
 @app.get("/feedback", dependencies=_auth)
@@ -798,6 +818,140 @@ def get_job(job_id: str, clean: bool = Query(False, description="Description aft
     if clean:
         detail.description = _clean_description(detail.description)
     return detail
+
+
+# ── Applications ──────────────────────────────────────────────────────────
+
+
+def _application(conn, application_id: str) -> ApplicationWithHistory:
+    row = db.get_application(conn, application_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Application {application_id} not found")
+    description = conn.execute("SELECT description FROM jobs WHERE id = ?", (row["job_id"],)).fetchone()[0]
+    events = [ApplicationEvent(**dict(e)) for e in db.list_application_events(conn, application_id)]
+    return ApplicationWithHistory(**dict(row), description=description, events=events)
+
+
+def _folder_path(cfg, folder_path: Optional[str]) -> Optional[str]:
+    from src.applications.folders import ApplicationFolders
+
+    if not folder_path:
+        return None
+    try:
+        return ApplicationFolders(cfg.paths.working_dir).relative(folder_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/applications", dependencies=_auth, response_model=RegisterResponse)
+def register_application(req: RegisterRequest):
+    """Register an application; a new company+title becomes a 'manual' job unless one already exists."""
+    cfg = _get_cfg()
+    folder_path = _folder_path(cfg, req.folder_path)
+    now = db._now()
+    try:
+        with db.get_conn(cfg.paths.db_path) as conn:
+            result = db.register_application(
+                conn,
+                job_id=req.job_id,
+                company=normalize_content(req.company, "company") or None,
+                title=normalize_content(req.title, "title") or None,
+                country=req.country or None,
+                city=normalize_content(req.city, "city") or None,
+                source_url=sanitize_url(req.source_url or "") or None,
+                description=normalize_content(req.jd_text, "description") if req.jd_text else None,
+                folder_path=folder_path,
+                priority=req.priority,
+            )
+            app_id = result["application_id"]
+            changed = False
+            if req.status:
+                applied_at = req.applied_at or now
+                if req.status != "applied" and req.applied_at:
+                    db.set_application_status(conn, app_id, "applied", changed_at=applied_at)
+                changed = db.set_application_status(
+                    conn, app_id, req.status,
+                    changed_at=applied_at if req.status == "applied" else now, note=req.note,
+                )
+            application = _application(conn, app_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    audit("application_registered", app_id=app_id, job_id=result["job_id"], status=req.status,
+          job_created=result["job_created"], application_created=result["application_created"])
+    return RegisterResponse(application=application, job_created=result["job_created"],
+                            application_created=result["application_created"], status_changed=changed)
+
+
+@app.post("/applications/{application_id}/status", dependencies=_auth, response_model=StatusResponse)
+def update_application_status(application_id: str, req: StatusRequest):
+    """Record a status change (and optionally the priority); the same status again is a no-op."""
+    cfg = _get_cfg()
+    try:
+        with db.get_conn(cfg.paths.db_path) as conn:
+            changed = db.set_application_status(
+                conn, application_id, req.status, changed_at=req.changed_at or db._now(), note=req.note,
+            )
+            if req.priority:
+                db.set_priority(conn, application_id, req.priority)
+            application = _application(conn, application_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    audit("application_status", app_id=application_id, status=req.status, changed=changed)
+    return StatusResponse(application=application, changed=changed)
+
+
+@app.get("/applications", dependencies=_auth, response_model=ApplicationListResponse)
+def list_applications(
+    app_status: Optional[str] = Query(None, pattern=APP_STATUS_PATTERN),
+    priority: Optional[str] = Query(None, pattern=PRIORITY_PATTERN),
+    country: Optional[str] = Query(None, pattern=COUNTRY_PATTERN),
+    company: Optional[str] = Query(None, min_length=1, max_length=150),
+    since: Optional[str] = Query(None, description="ISO date or datetime (UTC) on the last activity"),
+    include_unsent: bool = Query(False, description="Also list applications not sent yet (no status)"),
+    limit: int = Query(100, ge=1, le=500),
+):
+    if since:
+        try:
+            datetime.fromisoformat(since)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="'since' must be an ISO date or datetime")
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        rows = db.list_applications(conn, app_status=app_status, priority=priority, country=country,
+                                    company=company, since=since, include_unsent=include_unsent, limit=limit)
+    applications = [ApplicationSummary(**dict(r)) for r in rows]
+    return ApplicationListResponse(count=len(applications), applications=applications)
+
+
+@app.get("/applications/unregistered-folders", dependencies=_auth, response_model=UnregisteredFoldersResponse)
+def unregistered_folders(days: int = Query(30, ge=1, le=3650, description="Only folders changed in the last N days")):
+    """Application folders changed recently that no application points to (hand-prep not registered)."""
+    from datetime import timedelta, timezone
+
+    from src.applications.folders import ApplicationFolders
+
+    cfg = _get_cfg()
+    try:
+        records = ApplicationFolders(cfg.paths.working_dir).scan()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    with db.get_conn(cfg.paths.db_path) as conn:
+        registered = db.registered_folder_paths(conn)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    folders = [
+        UnregisteredFolder(path=r.path, country=r.country, company=r.company, role=r.role,
+                           last_modified=r.last_modified.isoformat())
+        for r in records
+        if r.path not in registered and r.last_modified >= cutoff
+    ]
+    return UnregisteredFoldersResponse(count=len(folders), folders=folders)
+
+
+@app.get("/applications/{application_id}", dependencies=_auth, response_model=ApplicationWithHistory)
+def get_application(application_id: str):
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        return _application(conn, application_id)
 
 
 # ── Company watchlist ─────────────────────────────────────────────────────

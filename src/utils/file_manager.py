@@ -19,7 +19,7 @@ log = get_logger(__name__)
 COUNTRY_FOLDERS = {
     "DE": "germany", "AE": "uae", "SA": "ksa",
     "CH": "switzerland", "NL": "netherlands", "US": "us",
-    "QA": "qatar", "GB": "uk", "FR": "france",
+    "QA": "qatar", "GB": "uk", "FR": "france", "IT": "italy", "REMOTE": "remote",
 }
 
 

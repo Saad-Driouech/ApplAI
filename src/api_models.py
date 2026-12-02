@@ -1,6 +1,8 @@
-"""Request/response models for the single-job API routes (/jobs/*)."""
+"""Request/response models for the single-job, watchlist and application API routes."""
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -320,3 +322,132 @@ class WatchResponse(BaseModel):
 class WatchlistResponse(BaseModel):
     count: int
     companies: list[WatchedCompany]
+
+
+# ── Applications: application status next to the pipeline status ──────────
+
+APP_STATUS_PATTERN = r"^(?:applied|interviewing|offer|accepted|rejected|withdrawn|no_response)$"
+PRIORITY_PATTERN = r"^(?:high|medium|low)$"
+_DATE_DESCRIPTION = "ISO date or datetime (UTC)"
+
+
+def _iso_or_none(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    datetime.fromisoformat(v)  # ValueError becomes a 422
+    return v
+
+
+class RegisterRequest(BaseModel):
+    """An application: an existing job by job_id, or a new one by company, title and country."""
+
+    job_id: Optional[str] = Field(None, max_length=64, description="Existing job (pipeline, Claude-added or manual)")
+    company: str = Field("", max_length=150)
+    title: str = Field("", max_length=200)
+    country: str = Field("", max_length=10, description="ISO 3166-1 alpha-2 code or REMOTE")
+    city: str = Field("", max_length=100)
+    source_url: Optional[str] = Field(None, max_length=2000, description="Posting URL")
+    jd_text: Optional[str] = Field(None, max_length=50_000, description="Job description, stored on a new job")
+    folder_path: Optional[str] = Field(None, max_length=300,
+                                       description="Folder relative to job_applications/, e.g. germany/Helsing/AI_Engineer")
+    status: Optional[str] = Field("applied", pattern=APP_STATUS_PATTERN,
+                                  description="Application status; null registers it as not sent yet")
+    applied_at: Optional[str] = Field(None, description=f"When it was sent, {_DATE_DESCRIPTION}; default now")
+    priority: Optional[str] = Field(None, pattern=PRIORITY_PATTERN)
+    note: Optional[str] = Field(None, max_length=2000)
+
+    @field_validator("applied_at")
+    @classmethod
+    def _check_date(cls, v: Optional[str]) -> Optional[str]:
+        return _iso_or_none(v)
+
+    @field_validator("country")
+    @classmethod
+    def _upper_country(cls, v: str) -> str:
+        return v.strip().upper()
+
+    @model_validator(mode="after")
+    def _job_id_or_job(self) -> "RegisterRequest":
+        if self.job_id is None:
+            if not (self.company.strip() and self.title.strip() and self.country):
+                raise ValueError("Provide 'job_id', or 'company', 'title' and 'country'")
+            if not re.fullmatch(COUNTRY_PATTERN, self.country):
+                raise ValueError("'country' must be an ISO alpha-2 code or REMOTE")
+        return self
+
+
+class StatusRequest(BaseModel):
+    status: str = Field(pattern=APP_STATUS_PATTERN)
+    changed_at: Optional[str] = Field(None, description=f"When it changed, {_DATE_DESCRIPTION}; default now")
+    note: Optional[str] = Field(None, max_length=2000)
+    priority: Optional[str] = Field(None, pattern=PRIORITY_PATTERN, description="Also set the priority")
+
+    @field_validator("changed_at")
+    @classmethod
+    def _check_date(cls, v: Optional[str]) -> Optional[str]:
+        return _iso_or_none(v)
+
+
+class ApplicationEvent(BaseModel):
+    status: str
+    changed_at: Optional[str] = Field(None, description="Null when the date is unknown (imported)")
+    origin: str = Field(description="user or import")
+    note: Optional[str] = None
+
+
+class ApplicationSummary(BaseModel):
+    application_id: str
+    job_id: str
+    company: str
+    title: str
+    city: Optional[str] = None
+    country: Optional[str] = None
+    source: str = Field(description="Job origin: a scraper name, mcp (added by Claude) or manual (hand-prepared)")
+    source_url: Optional[str] = None
+    pipeline_status: str = Field(description="The job's pipeline status (new … delivered/approved/rejected/skipped)")
+    score: Optional[float] = None
+    app_status: Optional[str] = Field(None, description="Application status; null means not sent yet")
+    applied_at: Optional[str] = None
+    applied_at_estimated: bool = Field(False, description="applied_at was inferred from file dates")
+    status_changed_at: Optional[str] = None
+    priority: Optional[str] = None
+    folder_path: Optional[str] = Field(None, description="Documents folder relative to job_applications/")
+    user_decision: Optional[str] = Field(None, description="Discord review decision of a pipeline application")
+    decision_at: Optional[str] = None
+    generated_at: Optional[str] = None
+    last_activity: Optional[str] = None
+
+
+class ApplicationWithHistory(ApplicationSummary):
+    description: Optional[str] = Field(None, description="Job description")
+    events: list[ApplicationEvent]
+
+
+class ApplicationListResponse(BaseModel):
+    count: int
+    applications: list[ApplicationSummary]
+
+
+class RegisterResponse(BaseModel):
+    application: ApplicationWithHistory
+    job_created: bool = Field(description="False when an existing job with the same company+title was reused")
+    application_created: bool = Field(description="False when the job's existing application was updated")
+    status_changed: bool
+
+
+class StatusResponse(BaseModel):
+    application: ApplicationWithHistory
+    changed: bool = Field(description="False when it already had that status")
+
+
+class UnregisteredFolder(BaseModel):
+    path: str
+    country: str
+    company: str
+    role: Optional[str] = None
+    last_modified: str
+
+
+class UnregisteredFoldersResponse(BaseModel):
+    count: int
+    folders: list[UnregisteredFolder]
