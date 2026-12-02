@@ -46,9 +46,9 @@ def build_preference_context(db_path: Path, since: str = "") -> str:
             SELECT j.title, j.company, j.country, j.score, a.user_decision
             FROM applications a
             JOIN jobs j ON a.job_id = j.id
-            WHERE a.user_decision IS NOT NULL AND j.score IS NOT NULL
+            WHERE a.user_decision IS NOT NULL AND j.score IS NOT NULL AND j.source != ?
               AND COALESCE(a.decision_at, '') >= ?
-        """, (since,)).fetchall()
+        """, (db.MANUAL_SOURCE, since)).fetchall()
 
         # Rescued jobs are an implicit approval, unless an explicit decision exists
         rescues = conn.execute("""

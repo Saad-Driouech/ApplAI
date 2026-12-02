@@ -93,6 +93,14 @@ class TestTokenizeTitle:
 
 
 class TestBuildPreferenceContext:
+    def test_hand_prepared_jobs_are_not_counted(self):
+        db_path = _db()
+        for i in range(3):
+            _approve(db_path, _make_job(db_path, f"ML Engineer {i}", ext_id=f"job-{i}"))
+        for i in range(3):
+            _approve(db_path, _make_job(db_path, f"Manual Role {i}", source="manual", ext_id=f"m-{i}"))
+        assert build_preference_context(db_path) == ""  # 3 pipeline decisions < MIN_DECISIONS
+
     def test_returns_empty_below_threshold(self):
         db_path = _db()
         # Only 3 decisions — below MIN_DECISIONS=5

@@ -5,11 +5,11 @@ import src.database as db
 from src.feedback.analyzer import analyze
 
 
-def _decided(path, score, decision):
+def _decided(path, score, decision, source="t"):
     job_id = uuid.uuid4().hex
     with db.get_conn(path) as conn:
         db.upsert_job(conn, {
-            "id": job_id, "external_id": job_id, "source": "t", "title": job_id, "company": job_id,
+            "id": job_id, "external_id": job_id, "source": source, "title": job_id, "company": job_id,
             "country": "DE", "source_url": "https://x",
         })
         db.update_score(conn, job_id, score, "x", "queued")
@@ -50,3 +50,10 @@ def test_mostly_approved_rescues_recommend_lowering(tmp_path):
     for _ in range(6):
         _decided(path, 8.5, "approved")
     assert analyze(path, current_threshold=6.0).recommended_threshold == 5.0
+
+
+def test_hand_prepared_jobs_are_not_counted(tmp_path):
+    path = _db(tmp_path)
+    _decided(path, 7.5, "approved")
+    _decided(path, 3.0, "approved", source=db.MANUAL_SOURCE)
+    assert analyze(path, current_threshold=6.0).total_decisions == 1
