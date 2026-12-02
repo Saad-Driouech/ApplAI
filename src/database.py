@@ -2,16 +2,19 @@
 SQLite database layer for ApplAI.
 
 Schema:
-  jobs           — raw scraped + scored job records
-  applications   — document generation + user decisions
-  scrape_runs    — audit trail of each scraper execution
+  jobs                — scraped, Claude-added and hand-prepared job records (pipeline status)
+  applications        — documents, review decisions and the application status
+  application_events  — dated history of application status changes
+  scrape_runs         — audit trail of each scraper execution
 
 All queries use parameterised statements (no f-strings in SQL).
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,10 +25,18 @@ from src.logger import get_logger
 log = get_logger(__name__)
 
 # Bump this when the schema changes.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Failed attempts at the current stage (scoring or generation) before a job is marked 'failed'
 MAX_ATTEMPTS = 3
+
+# jobs.source for applications prepared outside the pipeline (hand-prep, imports)
+MANUAL_SOURCE = "manual"
+
+# Application status (what happened after sending); NULL means not sent
+APP_STATUSES = ("applied", "interviewing", "offer", "accepted", "rejected", "withdrawn", "no_response")
+PRIORITIES = ("high", "medium", "low")
+EVENT_ORIGINS = ("user", "import")
 
 _DDL = """
 PRAGMA journal_mode=WAL;
@@ -40,7 +51,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 CREATE TABLE IF NOT EXISTS jobs (
     id              TEXT PRIMARY KEY,          -- SHA-256 of (source + external_id)
     external_id     TEXT NOT NULL,             -- board-specific ID / URL hash
-    source          TEXT NOT NULL,             -- scraper source_name, or "mcp" for jobs added by Claude
+    source          TEXT NOT NULL,             -- scraper source_name, "mcp" (added by Claude) or "manual" (hand-prepared)
     title           TEXT NOT NULL,
     company         TEXT NOT NULL,
     city            TEXT,
@@ -170,6 +181,29 @@ _MIGRATIONS = {
             UNIQUE(ats, slug)
         )
         """,
+    ],
+    13: [
+        # Application status next to the pipeline status, with dated history
+        "ALTER TABLE applications ADD COLUMN app_status TEXT",
+        "ALTER TABLE applications ADD COLUMN applied_at TEXT",
+        "ALTER TABLE applications ADD COLUMN applied_at_estimated INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE applications ADD COLUMN status_changed_at TEXT",
+        "ALTER TABLE applications ADD COLUMN priority TEXT",
+        "ALTER TABLE applications ADD COLUMN folder_path TEXT",  # relative to job_applications/
+        "CREATE INDEX IF NOT EXISTS idx_apps_app_status ON applications(app_status)",
+        "CREATE INDEX IF NOT EXISTS idx_apps_folder ON applications(folder_path)",
+        """
+        CREATE TABLE IF NOT EXISTS application_events (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            application_id  TEXT NOT NULL REFERENCES applications(id),
+            status          TEXT NOT NULL,
+            changed_at      TEXT,                  -- NULL when the date is unknown
+            origin          TEXT NOT NULL,         -- user | import
+            note            TEXT,
+            created_at      TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_app_events_app ON application_events(application_id)",
     ],
 }
 
@@ -644,6 +678,247 @@ def release_user_decision(conn: sqlite3.Connection, app_id: str) -> None:
         "UPDATE applications SET user_decision = NULL, decision_at = NULL WHERE id = ?",
         (app_id,),
     )
+
+
+# ── Application status helpers ────────────────────────────────────────────
+
+
+def _check_choice(value: Optional[str], allowed: tuple[str, ...], field: str) -> None:
+    if value is not None and value not in allowed:
+        raise ValueError(f"'{field}' must be one of: {', '.join(allowed)}")
+
+
+def manual_job_id(folder_path: Optional[str], company: str, title: str) -> tuple[str, str]:
+    """(id, external_id) of a hand-prepared job, keyed by its folder or else its company+title."""
+    external_id = hashlib.sha256((folder_path or _compute_dedup_key(company, title)).encode()).hexdigest()
+    return hashlib.sha256(f"{MANUAL_SOURCE}:{external_id}".encode()).hexdigest(), external_id
+
+
+def register_application(
+    conn: sqlite3.Connection,
+    *,
+    job_id: Optional[str] = None,
+    company: Optional[str] = None,
+    title: Optional[str] = None,
+    country: Optional[str] = None,
+    city: Optional[str] = None,
+    source_url: Optional[str] = None,
+    description: Optional[str] = None,
+    folder_path: Optional[str] = None,
+    priority: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Find or create the job and its application row; does not set a status.
+
+    Without job_id, a job with the same company+title is reused (any pipeline status),
+    else a 'manual' job is inserted. The job's latest application is reused unless it
+    already belongs to a different folder. Returns application_id, job_id, job_created, application_created.
+    """
+    _check_choice(priority, PRIORITIES, "priority")
+    job_created = False
+    if job_id:
+        if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+            raise LookupError(f"Job {job_id} not found")
+    else:
+        if not (company and title and country):
+            raise ValueError("'company', 'title' and 'country' are required without 'job_id'")
+        originals = find_by_dedup_key(conn, company, title)
+        if originals:
+            job_id = originals[0]["id"]
+        else:
+            job_id, external_id = manual_job_id(folder_path, company, title)
+            cursor = conn.execute(
+                """
+                INSERT INTO jobs
+                    (id, external_id, source, title, company, city, country, source_url,
+                     description, scraped_at, status, dedup_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+                ON CONFLICT(source, external_id) DO NOTHING
+                """,
+                (job_id, external_id, MANUAL_SOURCE, title, company, city, country, source_url or "",
+                 description, _now(), _compute_dedup_key(company, title)),
+            )
+            job_created = cursor.rowcount > 0
+
+    app = None
+    if folder_path:
+        app = find_application_by_folder(conn, folder_path)
+    if app is None:
+        latest = conn.execute(
+            "SELECT id, folder_path FROM applications WHERE job_id = ? ORDER BY generated_at DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+        if latest and (folder_path is None or latest["folder_path"] in (None, folder_path)):
+            app = latest
+
+    if app is None:
+        app_id = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO applications (id, job_id, folder_path, priority) VALUES (?, ?, ?, ?)",
+            (app_id, job_id, folder_path, priority),
+        )
+        return {"application_id": app_id, "job_id": job_id, "job_created": job_created, "application_created": True}
+
+    conn.execute(
+        "UPDATE applications SET folder_path = COALESCE(folder_path, ?), priority = COALESCE(?, priority) WHERE id = ?",
+        (folder_path, priority, app["id"]),
+    )
+    return {"application_id": app["id"], "job_id": job_id, "job_created": job_created, "application_created": False}
+
+
+def set_application_status(
+    conn: sqlite3.Connection,
+    application_id: str,
+    status: str,
+    *,
+    changed_at: Optional[str] = None,
+    estimated: bool = False,
+    note: Optional[str] = None,
+    origin: str = "user",
+) -> bool:
+    """
+    Record a status change with its date (None = unknown). Returns False when the
+    application already has that status. The first 'applied' also sets applied_at.
+    """
+    _check_choice(status, APP_STATUSES, "status")
+    _check_choice(origin, EVENT_ORIGINS, "origin")
+    row = conn.execute(
+        "SELECT app_status, applied_at FROM applications WHERE id = ?", (application_id,)
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"Application {application_id} not found")
+    if row["app_status"] == status:
+        return False
+    conn.execute(
+        """
+        INSERT INTO application_events (application_id, status, changed_at, origin, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (application_id, status, changed_at, origin, note, _now()),
+    )
+    conn.execute(
+        "UPDATE applications SET app_status = ?, status_changed_at = ? WHERE id = ?",
+        (status, changed_at, application_id),
+    )
+    if status == "applied" and row["applied_at"] is None and changed_at:
+        set_applied_at(conn, application_id, changed_at, estimated=estimated)
+    return True
+
+
+def set_applied_at(conn: sqlite3.Connection, application_id: str, applied_at: str, *, estimated: bool = False) -> None:
+    conn.execute(
+        "UPDATE applications SET applied_at = ?, applied_at_estimated = ? WHERE id = ?",
+        (applied_at, int(estimated), application_id),
+    )
+
+
+def set_priority(conn: sqlite3.Connection, application_id: str, priority: Optional[str]) -> None:
+    _check_choice(priority, PRIORITIES, "priority")
+    conn.execute("UPDATE applications SET priority = ? WHERE id = ?", (priority, application_id))
+
+
+_APPLICATION_COLUMNS = (
+    "a.id AS application_id, a.job_id, j.company, j.title, j.city, j.country, j.source, j.source_url, "
+    "j.status AS pipeline_status, j.score, a.app_status, a.applied_at, a.applied_at_estimated, "
+    "a.status_changed_at, a.priority, a.folder_path, a.user_decision, a.decision_at, a.generated_at, a.cv_path"
+)
+# Most recent activity on an application, for sorting and 'since' filters
+_LAST_ACTIVITY = "COALESCE(a.status_changed_at, a.applied_at, a.decision_at, a.generated_at)"
+
+
+def list_applications(
+    conn: sqlite3.Connection,
+    *,
+    app_status: Optional[str] = None,
+    priority: Optional[str] = None,
+    country: Optional[str] = None,
+    company: Optional[str] = None,
+    since: Optional[str] = None,
+    include_unsent: bool = False,
+    limit: int = 100,
+) -> list[sqlite3.Row]:
+    """Applications joined with their job, most recent activity first. company is a substring match."""
+    clauses, params = [], []
+    if app_status:
+        clauses.append("a.app_status = ?")
+        params.append(app_status)
+    elif not include_unsent:
+        clauses.append("a.app_status IS NOT NULL")
+    if priority:
+        clauses.append("a.priority = ?")
+        params.append(priority)
+    if country:
+        clauses.append("j.country = ?")
+        params.append(country)
+    if company:
+        clauses.append("j.company LIKE ? ESCAPE '\\'")
+        escaped = company.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params.append(f"%{escaped}%")
+    if since:
+        clauses.append(f"{_LAST_ACTIVITY} >= ?")
+        params.append(since)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    # where is built only from the fixed clauses above; all values are bound parameters
+    sql = f"""
+        SELECT {_APPLICATION_COLUMNS}, {_LAST_ACTIVITY} AS last_activity
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        {where}
+        ORDER BY last_activity IS NULL, last_activity DESC
+        LIMIT ?
+    """  # nosec B608
+    return conn.execute(sql, (*params, limit)).fetchall()
+
+
+def get_application(conn: sqlite3.Connection, application_id: str) -> Optional[sqlite3.Row]:
+    """One application joined with its job, or None."""
+    sql = f"""
+        SELECT {_APPLICATION_COLUMNS}, {_LAST_ACTIVITY} AS last_activity
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        WHERE a.id = ?
+    """  # nosec B608
+    return conn.execute(sql, (application_id,)).fetchone()
+
+
+def list_application_events(conn: sqlite3.Connection, application_id: str) -> list[sqlite3.Row]:
+    """Status history, oldest first (undated events in insertion order)."""
+    return conn.execute(
+        """
+        SELECT status, changed_at, origin, note, created_at FROM application_events
+        WHERE application_id = ? ORDER BY id
+        """,
+        (application_id,),
+    ).fetchall()
+
+
+def latest_application_id(conn: sqlite3.Connection, job_id: str) -> Optional[str]:
+    row = conn.execute(
+        "SELECT id FROM applications WHERE job_id = ? ORDER BY generated_at DESC LIMIT 1", (job_id,)
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def find_application_by_folder(conn: sqlite3.Connection, folder_path: str) -> Optional[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, job_id, folder_path FROM applications WHERE folder_path = ?", (folder_path,)
+    ).fetchone()
+
+
+def registered_folder_paths(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT folder_path FROM applications WHERE folder_path IS NOT NULL").fetchall()
+    return {r["folder_path"] for r in rows}
+
+
+def count_by_application_status(conn: sqlite3.Connection) -> dict[str, int]:
+    rows = conn.execute(
+        "SELECT app_status, COUNT(*) AS n FROM applications WHERE app_status IS NOT NULL GROUP BY app_status"
+    ).fetchall()
+    return {r["app_status"]: r["n"] for r in rows}
+
+
+def delete_application(conn: sqlite3.Connection, application_id: str) -> bool:
+    """Delete an application and its history. Returns False if it did not exist."""
+    conn.execute("DELETE FROM application_events WHERE application_id = ?", (application_id,))
+    return conn.execute("DELETE FROM applications WHERE id = ?", (application_id,)).rowcount > 0
 
 
 # ── Scrape run helpers ────────────────────────────────────────────────────
