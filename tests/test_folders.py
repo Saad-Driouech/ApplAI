@@ -46,6 +46,7 @@ def test_scan_layouts_countries_and_dates(root):
 @pytest.mark.parametrize("rel, expected", [
     ("germany/Helsing/AI_Engineer", "germany/Helsing/AI_Engineer"),
     ("germany/Helsing/./New_Role/", "germany/Helsing/New_Role"),
+    ("germany/Helsing/AI_Research_Engineer-ML_Engineering ", "germany/Helsing/AI_Research_Engineer-ML_Engineering "),
 ])
 def test_relative_accepts_paths_inside_the_root(root, rel, expected):
     assert ApplicationFolders(root).relative(rel) == expected

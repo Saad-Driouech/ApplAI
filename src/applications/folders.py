@@ -156,7 +156,6 @@ class ApplicationFolders:
 
     def relative(self, rel_path: str) -> str:
         """Normalized <country>/<Company>[/...] path inside the root; it need not exist yet (sync lag)."""
-        rel_path = rel_path.strip()
         path = (self.root / rel_path).resolve()
         if (rel_path.startswith(("/", "\\")) or not path.is_relative_to(self.root)
                 or len(path.relative_to(self.root).parts) < 2):
