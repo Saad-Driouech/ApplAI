@@ -1,8 +1,11 @@
 """Tests for the application status helpers in src/database.py"""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from src.database import (
     MANUAL_SOURCE,
+    close_unanswered,
     count_by_application_status,
     create_application,
     delete_application,
@@ -154,6 +157,41 @@ class TestStatus:
         assert get_application(conn, app_id)["priority"] == "medium"
         with pytest.raises(ValueError):
             set_priority(conn, app_id, "Medim")
+
+
+class TestCloseUnanswered:
+    @staticmethod
+    def _days_ago(days):
+        return (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+
+    def _app(self, conn, name, *changes):
+        app_id = _manual(conn, company=name, folder_path=f"germany/{name}")["application_id"]
+        for status, days in changes:
+            set_application_status(conn, app_id, status, changed_at=days and self._days_ago(days))
+        return app_id
+
+    def test_marks_only_old_applied_ones(self):
+        conn, _ = _db()
+        old = self._app(conn, "Old", ("applied", 91))
+        kept = {
+            self._app(conn, "Recent", ("applied", 89)): "applied",
+            self._app(conn, "Undated", ("applied", None)): "applied",
+            self._app(conn, "Talking", ("applied", 200), ("interviewing", 150)): "interviewing",
+            self._app(conn, "Corrected", ("applied", 200), ("no_response", 110), ("applied", 1)): "applied",
+        }
+        assert close_unanswered(conn) == 1
+        app = get_application(conn, old)
+        assert (app["app_status"], app["status_changed_at"]) == ("no_response", self._days_ago(1))
+        assert list_application_events(conn, old)[-1]["origin"] == "auto"
+        assert {i: get_application(conn, i)["app_status"] for i in kept} == kept
+        assert close_unanswered(conn) == 0
+
+    def test_accepts_full_timestamps(self):
+        conn, _ = _db()
+        app_id = _manual(conn)["application_id"]
+        set_application_status(conn, app_id, "applied", changed_at="2026-01-05T10:12:01.455550+00:00")
+        assert close_unanswered(conn) == 1
+        assert get_application(conn, app_id)["status_changed_at"] == "2026-04-05"
 
 
 class TestListing:

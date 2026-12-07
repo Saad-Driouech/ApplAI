@@ -241,7 +241,7 @@ class WatchResult(_ApiModel):
 class ApplicationEvent(_ApiModel):
     status: str
     changed_at: Optional[str] = Field(None, description="None when the date is unknown")
-    origin: str = Field(description="user or import")
+    origin: str = Field(description="user, import or auto (no reply for 90 days)")
     note: Optional[str] = None
 
 

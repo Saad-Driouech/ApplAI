@@ -108,10 +108,14 @@ def phase_scrape(cfg) -> int:
 
 
 def expire_stale(cfg) -> int:
+    """Expire old jobs (returns the count) and close applications that never got a reply."""
     with db.get_conn(cfg.paths.db_path) as conn:
         expired = db.expire_stale_jobs(conn, cfg.job_max_age_days)
+        unanswered = db.close_unanswered(conn)
     if expired:
         log.info("Expired %d jobs older than %d days", expired, cfg.job_max_age_days)
+    if unanswered:
+        log.info("Marked %d applications as no_response after %d days", unanswered, db.NO_RESPONSE_DAYS)
     return expired
 
 

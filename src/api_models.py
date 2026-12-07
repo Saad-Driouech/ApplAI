@@ -391,7 +391,7 @@ class StatusRequest(BaseModel):
 class ApplicationEvent(BaseModel):
     status: str
     changed_at: Optional[str] = Field(None, description="Null when the date is unknown (imported)")
-    origin: str = Field(description="user or import")
+    origin: str = Field(description="user, import or auto (no reply for 90 days)")
     note: Optional[str] = None
 
 

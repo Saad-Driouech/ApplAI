@@ -16,7 +16,7 @@ import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Generator, Optional
 
@@ -37,7 +37,10 @@ MANUAL_SOURCE = "manual"
 APP_STATUSES = ("applied", "interviewing", "offer", "accepted", "rejected", "withdrawn", "no_response")
 CLOSED_STATUSES = ("rejected", "withdrawn", "no_response")
 PRIORITIES = ("high", "medium", "low")
-EVENT_ORIGINS = ("user", "import")
+EVENT_ORIGINS = ("user", "import", "auto")
+
+# Days without a reply before an 'applied' application becomes 'no_response'
+NO_RESPONSE_DAYS = 90
 
 _DDL = """
 PRAGMA journal_mode=WAL;
@@ -199,7 +202,7 @@ _MIGRATIONS = {
             application_id  TEXT NOT NULL REFERENCES applications(id),
             status          TEXT NOT NULL,
             changed_at      TEXT,                  -- NULL when the date is unknown
-            origin          TEXT NOT NULL,         -- user | import
+            origin          TEXT NOT NULL,         -- user | import | auto
             note            TEXT,
             created_at      TEXT NOT NULL
         )
@@ -812,6 +815,27 @@ def set_application_status(
     if status == "applied" and row["applied_at"] is None and changed_at:
         set_applied_at(conn, application_id, changed_at, estimated=estimated)
     return True
+
+
+def close_unanswered(conn: sqlite3.Connection, days: int = NO_RESPONSE_DAYS) -> int:
+    """
+    Set 'applied' applications with no change for that many days to 'no_response', dated the day
+    the wait ended. Undated ones are left alone. Returns the count.
+    """
+    today = datetime.now(timezone.utc).date()
+    rows = conn.execute(
+        """
+        SELECT id, max(substr(applied_at, 1, 10), substr(COALESCE(status_changed_at, ''), 1, 10)) AS since
+        FROM applications WHERE app_status = 'applied' AND applied_at IS NOT NULL
+        """
+    ).fetchall()
+    closed = 0
+    for row in rows:
+        ended = date.fromisoformat(row["since"]) + timedelta(days=days)
+        if ended <= today:
+            closed += set_application_status(conn, row["id"], "no_response", changed_at=ended.isoformat(),
+                                             note=f"No reply for {days} days", origin="auto")
+    return closed
 
 
 def set_applied_at(conn: sqlite3.Connection, application_id: str, applied_at: str, *, estimated: bool = False) -> None:
