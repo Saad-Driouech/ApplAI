@@ -548,7 +548,10 @@ _JOB_LIST_COLUMNS = (
     "j.scraped_at, j.score, j.score_reasoning, j.status, j.skip_reason, j.last_error, "
     "a.id AS application_id, a.user_decision, a.decision_at"
 )
-_LATEST_APPLICATION = "SELECT id FROM applications WHERE job_id = j.id ORDER BY generated_at DESC LIMIT 1"
+# Hand-prepared applications have no generated_at
+_LATEST_APPLICATION = (
+    "SELECT id FROM applications WHERE job_id = j.id ORDER BY COALESCE(generated_at, applied_at) DESC LIMIT 1"
+)
 
 
 def list_jobs(
@@ -745,7 +748,8 @@ def register_application(
         app = find_application_by_folder(conn, folder_path)
     if app is None:
         latest = conn.execute(
-            "SELECT id, folder_path FROM applications WHERE job_id = ? ORDER BY generated_at DESC LIMIT 1",
+            "SELECT id, folder_path FROM applications WHERE job_id = ? "
+            "ORDER BY COALESCE(generated_at, applied_at) DESC LIMIT 1",
             (job_id,),
         ).fetchone()
         if latest and (folder_path is None or latest["folder_path"] in (None, folder_path)):
@@ -888,13 +892,6 @@ def list_application_events(conn: sqlite3.Connection, application_id: str) -> li
         """,
         (application_id,),
     ).fetchall()
-
-
-def latest_application_id(conn: sqlite3.Connection, job_id: str) -> Optional[str]:
-    row = conn.execute(
-        "SELECT id FROM applications WHERE job_id = ? ORDER BY generated_at DESC LIMIT 1", (job_id,)
-    ).fetchone()
-    return row["id"] if row else None
 
 
 def find_application_by_folder(conn: sqlite3.Connection, folder_path: str) -> Optional[sqlite3.Row]:

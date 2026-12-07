@@ -37,6 +37,7 @@ Applications (application status next to the pipeline status, with dated history
   POST /applications                      — register an application (existing job or a hand-prepared one)
   POST /applications/{id}/status          — record a status change
   GET  /applications                      — filtered listing
+  GET  /applications/similar              — applications to the same company, best role match first
   GET  /applications/unregistered-folders — recent folders that no application points to
   GET  /applications/{id}                 — one application with its history
 
@@ -74,6 +75,7 @@ from src.api_models import (
     PRIORITY_PATTERN,
     ApplicationEvent,
     ApplicationListResponse,
+    ApplicationMatch,
     ApplicationSummary,
     ApplicationWithHistory,
     BoardCandidate,
@@ -106,6 +108,7 @@ from src.api_models import (
     ScoresRequest,
     ScoresResponse,
     ScoringContext,
+    SimilarApplicationsResponse,
     StatusRequest,
     StatusResponse,
     UnregisteredFolder,
@@ -822,6 +825,9 @@ def get_job(job_id: str, clean: bool = Query(False, description="Description aft
 
 # ── Applications ──────────────────────────────────────────────────────────
 
+# "SAP" vs "SAP SE" scores 0.9
+_SAME_COMPANY = 0.85
+
 
 def _application(conn, application_id: str) -> ApplicationWithHistory:
     row = db.get_application(conn, application_id)
@@ -921,6 +927,29 @@ def list_applications(
                                     company=company, since=since, include_unsent=include_unsent, limit=limit)
     applications = [ApplicationSummary(**dict(r)) for r in rows]
     return ApplicationListResponse(count=len(applications), applications=applications)
+
+
+@app.get("/applications/similar", dependencies=_auth, response_model=SimilarApplicationsResponse)
+def similar_applications(
+    company: str = Query(..., min_length=1, max_length=150),
+    title: Optional[str] = Query(None, min_length=1, max_length=200),
+):
+    """Applications to the same company (fuzzy), best role match first; bundles rejected in review are left out."""
+    from src.applications.folders import similarity
+
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        rows = db.list_applications(conn, include_unsent=True, limit=-1)
+    matches = []
+    for row in rows:
+        company_similarity = similarity(company, row["company"])
+        if company_similarity < _SAME_COMPANY or (row["app_status"] is None and row["user_decision"] == "rejected"):
+            continue
+        matches.append(ApplicationMatch(application=ApplicationSummary(**dict(row)),
+                                        company_similarity=company_similarity,
+                                        title_similarity=similarity(title, row["title"]) if title else None))
+    matches.sort(key=lambda m: (m.title_similarity or 0, m.company_similarity), reverse=True)
+    return SimilarApplicationsResponse(matches=matches)
 
 
 @app.get("/applications/unregistered-folders", dependencies=_auth, response_model=UnregisteredFoldersResponse)

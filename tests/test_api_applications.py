@@ -116,6 +116,33 @@ class TestListing:
         assert stats["by_application_status"] == {"applied": 1}
 
 
+class TestSimilar:
+    def test_same_company_ranked_by_role(self, client, cfg):  # noqa: F811
+        _register(client)
+        _register(client, title="Data Analyst", folder_path="germany/Helsing/Data_Analyst", status=None)
+        _register(client, company="Mistral", title="AI Engineer", folder_path="france/Mistral/AI_Engineer")
+        _insert(cfg, "r1", title="Sales Lead", company="Helsing", status="rejected")
+        with db.get_conn(cfg.paths.db_path) as conn:
+            db.create_application(conn, {"id": "rej", "job_id": "r1", "cv_path": None, "cover_letter_path": None})
+            db.record_user_decision(conn, "rej", "rejected")
+        matches = client.get("/applications/similar", params={"company": "Helsing GmbH", "title": "Data Analyst"},
+                             headers=KEY).json()["matches"]
+        assert [m["application"]["title"] for m in matches] == ["Data Analyst", "AI Research Engineer (m/f/d)"]
+        assert matches[0]["title_similarity"] == 1.0 and matches[0]["company_similarity"] == 0.9
+
+    def test_without_title(self, client):
+        _register(client)
+        [match] = client.get("/applications/similar", params={"company": "Helsing"}, headers=KEY).json()["matches"]
+        assert match["title_similarity"] is None
+
+
+def test_job_shows_its_most_recent_hand_prepared_application(client):
+    newer = _register(client, folder_path="germany/Helsing/B", applied_at="2026-06-16")["application"]
+    _register(client, folder_path="germany/Helsing/A", applied_at="2026-04-10")
+    job = client.get(f"/jobs/{newer['job_id']}", headers=KEY).json()
+    assert job["application_id"] == newer["application_id"]
+
+
 class TestUnregisteredFolders:
     def _folder(self, cfg, rel, age_days=0):  # noqa: F811
         folder = cfg.paths.working_dir / rel

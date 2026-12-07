@@ -428,6 +428,16 @@ class ApplicationListResponse(BaseModel):
     applications: list[ApplicationSummary]
 
 
+class ApplicationMatch(BaseModel):
+    application: ApplicationSummary
+    company_similarity: float
+    title_similarity: Optional[float] = Field(None, description="Null when no title was given")
+
+
+class SimilarApplicationsResponse(BaseModel):
+    matches: list[ApplicationMatch]
+
+
 class RegisterResponse(BaseModel):
     application: ApplicationWithHistory
     job_created: bool = Field(description="False when an existing job with the same company+title was reused")
