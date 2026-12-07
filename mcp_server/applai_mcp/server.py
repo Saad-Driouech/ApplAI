@@ -31,7 +31,8 @@ unwatch_company).
 Applications: ApplAI's database is the only record of the user's applications. list_applications, get_stats,
 check_duplicate and get_application read it; list_jobs lists pipeline jobs without documents. When the user
 says they sent an application or got an answer, record it with register_application or
-update_application_status. An email alone is not enough: propose the change and wait for the user's yes.
+update_application_status. An email alone is not enough: propose the change and wait for the user's yes,
+unless the user started the Gmail status check (automation/status_check.md in the ApplAI repository).
 For interview prep or follow-ups, combine get_application with the Gmail and Google Calendar connectors
 (read only) and web search. The apply_to_job, daily_run, import_job_alerts, interview_prep and
 application_status prompts describe the steps.

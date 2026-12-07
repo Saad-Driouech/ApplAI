@@ -196,7 +196,8 @@ applai/
 ├── docker-compose.remote.yml   # Remote host: + MCP connector, Caddy, Syncthing; no n8n
 ├── requirements.txt
 ├── automation/
-│   └── scheduled_run.md        # Playbook for the Claude scheduled task
+│   ├── scheduled_run.md        # Playbook for the scheduled job search
+│   └── status_check.md         # Playbook for the daily Gmail status check
 ├── deploy/
 │   ├── Caddyfile               # TLS edge for mcp. and hooks.
 │   └── README.md               # Remote deployment runbook

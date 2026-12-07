@@ -37,7 +37,7 @@ claude.ai ──HTTPS + WorkOS token───┘        │
 | `list_watched_companies` | read | Watched boards with the jobs found at the last read (all and AI/ML relevant) and the last error. |
 | `unwatch_company` | write | Stops reading a board; its jobs stay in the pipeline. |
 
-**Two statuses.** The pipeline status (`new` … `delivered`, `approved`, `rejected`, `skipped`) says how far ApplAI got with a job; `approved` means you want to apply, not that you did. The application status says what happened after sending: `applied`, `interviewing`, `offer`, `accepted`, `rejected`, `withdrawn` or `no_response`, and empty while it isn't sent. Every change is kept with its date.
+**Two statuses.** The pipeline status (`new` … `delivered`, `approved`, `rejected`, `skipped`) says how far ApplAI got with a job; `approved` means you want to apply, not that you did. The application status says what happened after sending: `applied`, `interviewing`, `offer`, `accepted`, `rejected`, `withdrawn` or `no_response`, and empty while it isn't sent. Every change is kept with its date. An `applied` application becomes `no_response` after 90 days without a change; a later reply still updates it.
 
 **ApplAI's database is the only record of applications.** Folders in `job_applications/<country>/<Company>/<Role>/` hold the documents. `get_application` opens them through the application's `folder_path`, and also reads prep notes from company-level folders like `Interviews/`. Notion is only written when a bundle is delivered or decided; application statuses never go there.
 

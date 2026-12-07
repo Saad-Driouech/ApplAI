@@ -97,8 +97,9 @@ def register(server: MCPServer) -> None:
         """
         Record an application in ApplAI: one the user sent themselves (pass job_id if ApplAI has the job),
         or a hand-prepared one (company, title, country, folder_path). Use it only for applications the
-        user told you about. Scraped copies of the same job are skipped from then on. Applying again after
-        a rejection adds a second application; registering an older one again changes nothing.
+        user told you about or the Gmail status check (automation/status_check.md) finds. Scraped copies of
+        the same job are skipped from then on. Applying again after a rejection adds a second application;
+        registering an older one again changes nothing.
         """
         if not job_id and not (company and title and country):
             raise ToolError("Provide job_id, or company, title and country")
@@ -122,8 +123,9 @@ def register(server: MCPServer) -> None:
     ) -> StatusResult:
         """
         Record what happened to an application (interview, offer, rejection...). Only after the user
-        said so or confirmed it; never from an email alone. With several applications to one company,
-        ask which one. Repeating the current status changes nothing except the priority.
+        said so or confirmed it, never from an email alone, unless the user started the Gmail status check
+        (automation/status_check.md). With several applications to one company, ask which one.
+        Repeating the current status changes nothing except the priority.
         """
         payload = {"status": status, "changed_at": _iso(changed_at), "note": note, "priority": priority}
         return await state(ctx).api.set_application_status(

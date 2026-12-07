@@ -1,4 +1,4 @@
-"""The scheduled task's playbook (automation/scheduled_run.md) must stay in step with the daily_run prompt."""
+"""The scheduled tasks' playbooks (automation/) must stay in step with the tools and the daily_run prompt."""
 import re
 from pathlib import Path
 
@@ -19,3 +19,11 @@ async def test_playbook_uses_every_tool_of_daily_run(make_client):
     assert {"run_pipeline_phase", "list_jobs_to_score", "record_scores", "generate_application"} <= named
     assert sorted(t for t in named if f"`{t}`" not in playbook) == []
     assert "limit 30" in playbook and "at most 5 jobs" in playbook
+
+
+async def test_status_check_names_only_its_four_tools(make_client):
+    async with make_client() as client:
+        tools = {t.name for t in (await client.list_tools()).tools}
+    playbook = PLAYBOOK.with_name("status_check.md").read_text()
+    assert {t for t in tools if f"`{t}`" in playbook} == {
+        "check_duplicate", "get_application", "register_application", "update_application_status"}

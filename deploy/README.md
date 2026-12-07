@@ -166,15 +166,26 @@ As the UID 1000 user, run `crontab -e` and add:
 
 [`scripts/backup-db.sh`](../scripts/backup-db.sh) takes an online SQLite backup through the running API container, checks it with `PRAGMA integrity_check`, writes it to `/srv/applai/backups` (synced to your computer) and keeps the newest 14.
 
-## 10. Scheduled task
+## 10. Scheduled tasks
 
-At claude.ai/code/routines (the repo has to be on GitHub with `automation/` on the default branch):
+Create both at claude.ai/code/routines (the repo has to be on GitHub with `automation/` on the default branch).
+
+**Job search**
 - Repository: `applai`. Prompt: `Follow automation/scheduled_run.md`. Model: Sonnet.
 - Schedule: `CRON_TZ=Europe/Berlin 7 8,20 * * *`.
 - Connectors: **ApplAI only**.
 - Click **Run now** once and compare its summary with `/stats`.
 
 The playbook is [`automation/scheduled_run.md`](../automation/scheduled_run.md). It caps a run at 30 scores and 5 documents. Watch claude.ai/settings/usage in the first week.
+
+**Gmail status check**
+- Repository: `applai`. Prompt: `Follow automation/status_check.md`. Model: Sonnet.
+- Schedule: `CRON_TZ=Europe/Berlin 7 21 * * *`.
+- Connectors: **Gmail and ApplAI only**. Keep it separate from the job search, so mails from strangers never reach the task that approves its own documents.
+- If the Gmail connector's settings allow it, block its send, draft, label and delete tools.
+- Before the first real run, try it in a chat: "Follow `automation/status_check.md` for the last 30 days as a trial run."
+
+The playbook is [`automation/status_check.md`](../automation/status_check.md). It records clear rejections and confirmations, at most 15 per run, and only reports the rest.
 
 ## 11. Lock `/mcp` to Anthropic
 
