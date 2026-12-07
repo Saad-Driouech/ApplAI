@@ -25,6 +25,7 @@ below. Everything else goes in the report. If I ask for a trial run, only report
      `register_application` with `applied_at` set to the mail's date; if it is a repeat application, pass the
      `job_id` of the earlier one. Company, role and country must be clear from the mail; if not, report it. Also
      report it if the result has `status_changed` false: the earlier application is still open.
+     If another application there has the same date but a different role, report it instead of registering.
    - **Rejection:** call `update_application_status` with `rejected` and `changed_at` set to the mail's date, but only
      if exactly one open application (applied, interviewing, offer or no_response) fits the company and role and was
      sent on or before that date. If a rejection is already recorded for that application, skip the mail. If none or
