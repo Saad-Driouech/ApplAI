@@ -97,7 +97,8 @@ def register(server: MCPServer) -> None:
         """
         Record an application in ApplAI: one the user sent themselves (pass job_id if ApplAI has the job),
         or a hand-prepared one (company, title, country, folder_path). Use it only for applications the
-        user told you about. Scraped copies of the same job are skipped from then on.
+        user told you about. Scraped copies of the same job are skipped from then on. Applying again after
+        a rejection adds a second application; registering an older one again changes nothing.
         """
         if not job_id and not (company and title and country):
             raise ToolError("Provide job_id, or company, title and country")

@@ -75,6 +75,45 @@ class TestRegister:
         assert app["folder_path"] == "germany/Helsing/AI_Research_Engineer"
 
 
+class TestRepeatApplications:
+    @staticmethod
+    def _closed(client, status="rejected", **overrides):
+        """A LinkedIn-style application (no folder) sent 2026-04-01 and closed 2026-04-10."""
+        app = _register(client, folder_path=None, applied_at="2026-04-01", **overrides)["application"]
+        client.post(f"/applications/{app['application_id']}/status", headers=KEY,
+                    json={"status": status, "changed_at": "2026-04-10"})
+        return app
+
+    @pytest.mark.parametrize("status", ["rejected", "withdrawn", "no_response"])
+    def test_applying_again_adds_an_application(self, client, status):
+        first = self._closed(client, status)
+        body = _register(client, folder_path=None, applied_at="2026-06-16")
+        second = body["application"]
+        assert body["application_created"] and second["job_id"] == first["job_id"]
+        assert (second["app_status"], second["applied_at"]) == ("applied", "2026-06-16")
+        assert client.get(f"/applications/{first['application_id']}", headers=KEY).json()["app_status"] == status
+
+    @pytest.mark.parametrize("applied_at", ["2026-04-01", "2026-04-10"])
+    def test_older_confirmation_changes_nothing(self, client, applied_at):
+        first = self._closed(client)
+        body = _register(client, folder_path=None, applied_at=applied_at)
+        assert body["application"]["application_id"] == first["application_id"]
+        assert body["application"]["app_status"] == "rejected" and not body["status_changed"]
+
+    def test_preparing_again_in_a_new_folder_does_not_reuse_the_closed_one(self, client):
+        first = self._closed(client)
+        prepared = _register(client, status=None)["application"]
+        assert prepared["application_id"] != first["application_id"] and prepared["app_status"] is None
+        sent = _register(client)["application"]
+        assert (sent["application_id"], sent["app_status"]) == (prepared["application_id"], "applied")
+
+    def test_applied_does_not_replace_a_later_status(self, client):
+        _register(client, status="interviewing", applied_at="2026-04-01")
+        body = _register(client, applied_at="2026-04-20")
+        assert body["application"]["app_status"] == "interviewing" and not body["status_changed"]
+        assert len(body["application"]["events"]) == 2
+
+
 class TestStatus:
     def test_change_no_op_and_priority(self, client):
         app_id = _register(client)["application"]["application_id"]

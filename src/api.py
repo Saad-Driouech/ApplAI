@@ -851,10 +851,14 @@ def _folder_path(cfg, folder_path: Optional[str]) -> Optional[str]:
 
 @app.post("/applications", dependencies=_auth, response_model=RegisterResponse)
 def register_application(req: RegisterRequest):
-    """Register an application; a new company+title becomes a 'manual' job unless one already exists."""
+    """
+    Register an application; a new company+title becomes a 'manual' job unless one already exists.
+    'applied' never replaces an existing status; applying again after a closed one adds an application.
+    """
     cfg = _get_cfg()
     folder_path = _folder_path(cfg, req.folder_path)
     now = db._now()
+    being_sent = req.status == "applied" or (req.status is None and folder_path)
     try:
         with db.get_conn(cfg.paths.db_path) as conn:
             result = db.register_application(
@@ -868,12 +872,14 @@ def register_application(req: RegisterRequest):
                 description=normalize_content(req.jd_text, "description") if req.jd_text else None,
                 folder_path=folder_path,
                 priority=req.priority,
+                sent_at=req.applied_at or (now if being_sent else None),
             )
             app_id = result["application_id"]
             changed = False
-            if req.status:
+            unsent = _application(conn, app_id).app_status is None
+            if req.status and (unsent or req.status != "applied"):
                 applied_at = req.applied_at or now
-                if req.status != "applied" and req.applied_at:
+                if req.status != "applied" and req.applied_at and unsent:
                     db.set_application_status(conn, app_id, "applied", changed_at=applied_at)
                 changed = db.set_application_status(
                     conn, app_id, req.status,

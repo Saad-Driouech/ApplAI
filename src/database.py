@@ -35,6 +35,7 @@ MANUAL_SOURCE = "manual"
 
 # Application status (what happened after sending); NULL means not sent
 APP_STATUSES = ("applied", "interviewing", "offer", "accepted", "rejected", "withdrawn", "no_response")
+CLOSED_STATUSES = ("rejected", "withdrawn", "no_response")
 PRIORITIES = ("high", "medium", "low")
 EVENT_ORIGINS = ("user", "import")
 
@@ -709,13 +710,15 @@ def register_application(
     description: Optional[str] = None,
     folder_path: Optional[str] = None,
     priority: Optional[str] = None,
+    sent_at: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Find or create the job and its application row; does not set a status.
 
     Without job_id, a job with the same company+title is reused (any pipeline status),
     else a 'manual' job is inserted. The job's latest application is reused unless it
-    already belongs to a different folder. Returns application_id, job_id, job_created, application_created.
+    belongs to a different folder or was closed before sent_at (a repeat application).
+    Returns application_id, job_id, job_created, application_created.
     """
     _check_choice(priority, PRIORITIES, "priority")
     job_created = False
@@ -748,11 +751,13 @@ def register_application(
         app = find_application_by_folder(conn, folder_path)
     if app is None:
         latest = conn.execute(
-            "SELECT id, folder_path FROM applications WHERE job_id = ? "
-            "ORDER BY COALESCE(generated_at, applied_at) DESC LIMIT 1",
+            "SELECT id, folder_path, app_status, COALESCE(status_changed_at, applied_at, '') AS closed_at "
+            "FROM applications WHERE job_id = ? ORDER BY COALESCE(generated_at, applied_at) DESC LIMIT 1",
             (job_id,),
         ).fetchone()
-        if latest and (folder_path is None or latest["folder_path"] in (None, folder_path)):
+        repeat = (latest and sent_at and latest["app_status"] in CLOSED_STATUSES
+                  and sent_at[:10] > latest["closed_at"][:10])
+        if latest and not repeat and (folder_path is None or latest["folder_path"] in (None, folder_path)):
             app = latest
 
     if app is None:
