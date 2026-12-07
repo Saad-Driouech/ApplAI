@@ -40,13 +40,14 @@ I am considering this job:
 2. Score it yourself from 0 to 10 with the rubric, my profile and the learned preferences it returns, and decide
    whether it is a real vacancy.
 3. Show me the score with your reasoning, the must-haves I meet, the gaps, any blocker, pipeline duplicates and
-   my existing application folders for the company. Ask whether to write the documents, and stop until I answer.
+   my existing applications to the company. Ask whether to write the documents, and stop until I answer.
 4. If I say yes: call get_generation_context, then write the tailored CV (the full LaTeX, based on the template)
    and the cover letter body.
 5. Call draft_application with the same {source}, your score and both documents. If it reports problems, such as
    a CV longer than the template's page limit, fix them and draft again.
 6. Call generate_application with the draft_id and confirm it with me through its preview. It sends the
    application to Discord, where I approve or reject it; tell me the folder approving files it into.
+7. Approving does not send it: I apply myself. Once I tell you I did, call register_application with the job_id.
 
 {WRITING_RULES}"""
 
@@ -60,13 +61,14 @@ Run today's ApplAI batch. This request is my approval for the confirmations it n
 2. Call list_jobs_to_score with limit {max_scores}. Score every job with the rubric, profile and learned
    preferences it returns (decide is_job_posting too) and store all scores in one record_scores call.
 3. Pick the jobs record_scores queued, best score first; if there are fewer than {max_documents}, add older
-   queued jobs from list_applications with status "queued". For at most {max_documents} jobs: call
+   queued jobs from list_jobs with status "queued". For at most {max_documents} jobs: call
    get_generation_context with the job_id, write the tailored CV and cover letter body, call
    draft_application, fix any reported problems, then call generate_application with the draft_id and confirm
    (it sends each application to Discord).
 4. Only if a generate_application reported a delivery_error: start run_pipeline_phase with phase "deliver",
    confirm it, and wait for it to finish.
 5. Report: jobs scraped, pre-filtered, scored, queued, documents generated and delivered, and anything that failed.
+   Also list the unregistered_folders from get_stats, if any, so I can register them. Do not register them yourself.
    If ApplAI returns an error you cannot fix, stop and report it.
 
 {WRITING_RULES}"""
@@ -103,8 +105,7 @@ Import the jobs from my job alert emails of the last {days} days into ApplAI.
 Prepare me for my upcoming interview with {_subject(company, role)}.{timing}
 
 1. Call the ApplAI tool get_application with company="{company}"{f' and role="{role}"' if role else ''}. It returns the
-   job description, my application folder, my existing prep notes, pipeline score reasoning (strengths and gaps),
-   and a gmail_query.
+   job description, my application's status history, my existing prep notes and a gmail_query.
 2. With the Google Calendar connector, find the interview: search for the calendar_query in the next 30 days.
    Note the date, time zone, duration, interviewers, meeting link and any agenda.
 3. With the Gmail connector, search using the gmail_query and read the most recent recruiter threads: interview
@@ -124,17 +125,20 @@ Prepare me for my upcoming interview with {_subject(company, role)}.{timing}
 
     @server.prompt(title="Application status")
     def application_status(company: str, role: str = "") -> str:
-        """Build a timeline of one application across ApplAI, application folders, Gmail and Calendar."""
+        """Build a timeline of one application across ApplAI, Gmail and Calendar, and update its status if I agree."""
         return f"""\
 Give me the status of my application to {_subject(company, role)}.
 
 1. Call the ApplAI tool get_application with company="{company}"{f' and role="{role}"' if role else ''}
-   (pipeline status, scores, folder stage, dated notes and a gmail_query).
+   (status history, documents and a gmail_query).
 2. With the Gmail connector, search using the gmail_query and read the relevant threads.
 3. With the Google Calendar connector, look for events matching the calendar_query in the past 60 and next 30 days.
 4. Answer with:
-   - A dated timeline (source: pipeline, folder, email or calendar)
+   - A dated timeline (source: ApplAI, email or calendar)
    - Current status in one line
    - The next action and its deadline; flag it if a reply has been pending for more than 10 days
+5. If the emails or calendar show a status ApplAI does not have yet, propose the exact change (application, status,
+   date) and stop until I answer. After 30 days without a reply you may propose no_response. Only after my yes,
+   call update_application_status.
 
 {RULES}"""

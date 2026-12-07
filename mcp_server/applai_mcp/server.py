@@ -28,8 +28,11 @@ an application and sends it to Discord for the user's approval.
 Sources: add_jobs adds jobs you found (pasted links, web search, job alert emails) for scoring;
 watch_company adds a company's public job board, which every scrape then reads (list_watched_companies,
 unwatch_company).
-For the state of the search use list_applications, get_stats, check_duplicate and get_application. For
-interview prep or follow-ups, combine get_application with the Gmail and Google Calendar connectors
+Applications: ApplAI's database is the only record of the user's applications. list_applications, get_stats,
+check_duplicate and get_application read it; list_jobs lists pipeline jobs without documents. When the user
+says they sent an application or got an answer, record it with register_application or
+update_application_status. An email alone is not enough: propose the change and wait for the user's yes.
+For interview prep or follow-ups, combine get_application with the Gmail and Google Calendar connectors
 (read only) and web search. The apply_to_job, daily_run, import_job_alerts, interview_prep and
 application_status prompts describe the steps.
 generate_application and run_pipeline_phase always ask for confirmation first. If a call returns status

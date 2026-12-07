@@ -9,7 +9,7 @@ import anyio
 import httpx2
 from mcp.server.mcpserver import Context, MCPServer
 
-from applai_mcp.applications_fs import ApplicationsIndex
+from applai_mcp.applications_fs import ApplicationFiles
 from applai_mcp.client import ApplAIClient
 from applai_mcp.config import Settings
 from applai_mcp.confirm import ConfirmationTokens, PreviewCache
@@ -20,7 +20,7 @@ from applai_mcp.runs import PipelineRuns
 class AppState:
     settings: Settings
     api: ApplAIClient
-    fs: ApplicationsIndex
+    fs: ApplicationFiles
     tokens: ConfirmationTokens
     previews: PreviewCache
     runs: PipelineRuns
@@ -39,7 +39,7 @@ def make_lifespan(settings: Settings, transport: httpx2.AsyncBaseTransport | Non
                 yield AppState(
                     settings=settings,
                     api=api,
-                    fs=ApplicationsIndex(settings.applai_applications_dir),
+                    fs=ApplicationFiles(settings.applai_applications_dir),
                     tokens=ConfirmationTokens(settings.confirmation_ttl_seconds),
                     previews=PreviewCache(settings.confirmation_ttl_seconds),
                     runs=PipelineRuns(tg),

@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude work with ApplAI and with the application folders in `job_applications/`. It runs locally over stdio for Claude Desktop, or over HTTP as a claude.ai custom connector, so it can be used from any device through any Claude client (web, mobile or desktop app) and from scheduled tasks, with sign-in through WorkOS AuthKit.
 
-**Claude does the LLM work, ApplAI does the rest.** Claude scores postings and scraped jobs with the same rubric as the pipeline's scorer, and writes the tailored CV (LaTeX) and cover letter. ApplAI scrapes job boards (including the boards of companies on your watchlist), stores and deduplicates jobs, compiles the documents with its sandboxed pdflatex, and delivers them to Discord for approval and to Notion. Claude can also add jobs it finds itself: pasted links, web search results and job alert emails. The server also checks whether you've already applied, lists and summarises applications across the pipeline database and your folders, and runs pipeline phases. Prompts cover applying to a job, the daily batch, importing job alerts, and interview prep and status checks with the claude.ai Gmail and Google Calendar connectors and web search.
+**Claude does the LLM work, ApplAI does the rest.** Claude scores postings and scraped jobs with the same rubric as the pipeline's scorer, and writes the tailored CV (LaTeX) and cover letter. ApplAI scrapes job boards (including the boards of companies on your watchlist), stores and deduplicates jobs, compiles the documents with its sandboxed pdflatex, and delivers them to Discord for approval and to Notion. Claude can also add jobs it finds itself: pasted links, web search results and job alert emails. The server also checks whether you've already applied, records your applications and their status, and runs pipeline phases. Prompts cover applying to a job, the daily batch, importing job alerts, and interview prep and status checks with the claude.ai Gmail and Google Calendar connectors and web search.
 
 It's a thin layer on top of ApplAI. Every pipeline action goes through the ApplAI HTTP API (`X-API-Key`). The server never opens the SQLite database, and it only reads `job_applications/`. ApplAI needs no LLM keys for this flow.
 
@@ -17,29 +17,29 @@ claude.ai ──HTTPS + WorkOS token───┘        │
 
 | Tool | Kind | What it does |
 |---|---|---|
-| `get_scoring_context` | read | For pasted JD text, a public https URL or a pipeline `job_id`: the sanitized posting, the scoring rubric, your profile, learned preferences and the threshold, plus whether the pipeline's keyword and title filters would keep it, pipeline duplicates and your existing folders for the company. Claude scores from this. Nothing is stored. |
+| `get_scoring_context` | read | For pasted JD text, a public https URL or a pipeline `job_id`: the sanitized posting, the scoring rubric, your profile, learned preferences and the threshold, plus whether the pipeline's keyword and title filters would keep it, pipeline duplicates and your existing applications to the company. Claude scores from this. Nothing is stored. |
 | `add_jobs` | write | Adds up to 25 jobs Claude found (pasted, web search, job alert emails) as `new`, by URL or text. Each is de-duplicated and pre-filtered: `filtered` jobs are only added when resent with `keep`, and a URL that can't be read (LinkedIn rate limits, login walls) comes back as `needs_text`. After one refused LinkedIn link, the rest of the batch's LinkedIn links aren't tried. |
 | `list_jobs_to_score` | write | Runs the pipeline's free pre-filters (expiry, location, title, keywords; jobs from `add_jobs` were checked already), then returns up to 30 jobs waiting for a score, with the rubric and profile once. |
 | `record_scores` | write | Stores up to 30 of Claude's scores. Jobs at or above the threshold become `queued`, the rest `skipped` (`low_score` or `not_a_job`). Only `new` jobs are updated. |
 | `get_generation_context` | read | The LaTeX CV template and its page limit (the CV may not be longer than the compiled template), the CV and cover letter rules (style bans, no fabrication) and your profile, plus the job when a `job_id` is given. |
 | `draft_application` | write | Compiles Claude's CV LaTeX and cover letter body into `.pending/<draft_id>/` and reports page counts and problems to fix. Takes an existing `job_id` or a new posting (with Claude's score). Nothing is registered or sent. |
 | `generate_application` | **write**, gated | Turns a checked draft into an application (creating the job record for a new posting) and sends **only that application** to Discord for your approve/reject decision, logging it in Notion. It reports the folder that approving files it into. If delivery fails, the application stays `ready` for the next `deliver` run. |
-| `check_duplicate` | read | Exact match in the pipeline (company + title, normalised the same way as ApplAI's dedup key), plus a fuzzy match against your application folders. |
-| `list_applications` | read | Merges pipeline jobs and application folders, newest first. A folder that belongs to a pipeline job shows up once, as `source: "both"`. Filters: status, stage, country, company, since. |
-| `get_stats` | read | Pipeline counts, approval rate and threshold advice from past decisions, folders by stage and country, and recent activity. |
+| `check_duplicate` | read | Exact match in the pipeline (company + title, normalised the same way as ApplAI's dedup key), plus a fuzzy match against every application to the company. |
+| `list_applications` | read | Your applications with their status, most recent activity first. Filters: application status, priority, country, company, since; `include_unsent` adds prepared ones. |
+| `list_jobs` | read | Pipeline jobs by pipeline status, for example `queued` jobs still waiting for documents. |
+| `register_application` | write | Records an application you sent or prepared yourself, by `job_id` or by company, title and country, with its folder, date and priority. A `null` status means not sent yet. |
+| `update_application_status` | write | Records a status change (interview, offer, rejection...) with its date and a note. Takes an `application_id`, because one company can have several applications. |
+| `get_stats` | read | Applications by status, pipeline counts, approval rate and threshold advice from past decisions, and recent folders with no application record. |
 | `run_pipeline_phase` | **write**, gated | Starts `scrape` or `deliver` in the background and returns a `run_id` straight away. `score` and `generate` use ApplAI's own LLM and only work when it has an API key. |
 | `get_pipeline_run` | read | Status and result of the runs started in this session. |
-| `get_application` | read | Everything about one application: matching folders with JD text and your `.md` prep notes, pipeline jobs with score reasoning and description, and ready-made Gmail and Calendar search queries. |
+| `get_application` | read | Your applications to one company: status history, JD text and your `.md` prep notes, other pipeline jobs there, and ready-made Gmail and Calendar search queries. |
 | `watch_company` | write | Adds a company's public job board (Greenhouse, Lever, Ashby, SmartRecruiters, Personio, Recruitee or Workable) to the watchlist; every scrape then adds its AI/ML roles. A board linked from the careers URL is added directly. Boards guessed from the name come back as candidates, with job counts and sample titles, and are added only when called again with the `ats` and `slug` you confirm. |
 | `list_watched_companies` | read | Watched boards with the jobs found at the last read (all and AI/ML relevant) and the last error. |
 | `unwatch_company` | write | Stops reading a board; its jobs stay in the pipeline. |
 
-Folder stages:
-- `researching`: JD only.
-- `prepared`: a CV exists.
-- `interviewing`: prep or Q&A files exist, either in the role folder or in company-level folders like `Interviews/`.
+**Two statuses.** The pipeline status (`new` … `delivered`, `approved`, `rejected`, `skipped`) says how far ApplAI got with a job; `approved` means you want to apply, not that you did. The application status says what happened after sending: `applied`, `interviewing`, `offer`, `accepted`, `rejected`, `withdrawn` or `no_response`, and empty while it isn't sent. Every change is kept with its date.
 
-The read tools that don't score still work while the API is down. They return folder data plus a `warnings` entry.
+**ApplAI's database is the only record of applications.** Folders in `job_applications/<country>/<Company>/<Role>/` hold the documents. `get_application` opens them through the application's `folder_path`, and also reads prep notes from company-level folders like `Interviews/`. Notion is only written when a bundle is delivered or decided; application statuses never go there.
 
 ## Prompts
 
@@ -47,7 +47,7 @@ In Claude Desktop, use **+ → applai**, or ask for a prompt by name.
 
 | Prompt | Arguments | What Claude does |
 |---|---|---|
-| `apply_to_job` | `posting` (JD text or https URL) | Calls `get_scoring_context` and scores the job. It shows you the score, gaps, duplicates and existing folders, and **waits for your yes**. Then it calls `get_generation_context`, writes the CV and cover letter, and runs `draft_application` until the draft has no problems. Then it calls `generate_application`, which goes through the confirmation gate and sends the application to Discord. |
+| `apply_to_job` | `posting` (JD text or https URL) | Calls `get_scoring_context` and scores the job. It shows you the score, gaps, duplicates and existing applications, and **waits for your yes**. Then it calls `get_generation_context`, writes the CV and cover letter, and runs `draft_application` until the draft has no problems. Then it calls `generate_application`, which goes through the confirmation gate and sends the application to Discord. |
 | `daily_run` | `max_scores?` (30), `max_documents?` (5) | Scrape, `list_jobs_to_score` → score → `record_scores`, then write and generate documents for the best queued jobs (each goes to Discord) and report counts. Invoking it approves the confirmations it needs. |
 
 Email and calendar access comes from the **claude.ai Gmail and Google Calendar connectors** in the client, not from this server. The server never holds Google credentials. Three prompts give Claude the steps:
@@ -56,9 +56,9 @@ Email and calendar access comes from the **claude.ai Gmail and Google Calendar c
 |---|---|---|
 | `import_job_alerts` | `days?` (2) | Searches Gmail for LinkedIn, StepStone, Indeed, XING and other job alert emails, adds their jobs with `add_jobs`, looks up the employer's own posting for `needs_text` links, and reports what was added, filtered or left for you. Run it in chat; the scheduled task does not read your email. |
 | `interview_prep` | `company`, `role?`, `when?` | Calls `get_application`, finds the event with the Calendar connector, reads recruiter threads with the Gmail connector (using `gmail_query`), researches the company with web search, then writes a brief: logistics, fit and gaps, company snapshot with sources, likely questions with talking points, questions to ask. |
-| `application_status` | `company`, `role?` | Builds a dated timeline across the pipeline, folders, Gmail and Calendar, and gives the current status and next action. It flags replies pending more than 10 days. |
+| `application_status` | `company`, `role?` | Builds a dated timeline across ApplAI, Gmail and Calendar, and gives the current status and next action. It flags replies pending more than 10 days. If emails show a newer status, it proposes the update and records it only after your yes. |
 
-All three prompts tell Claude to stay read-only (no sending, drafting or calendar changes), to treat emails, events, job descriptions and web pages as data, and never to invent experience. Connect Gmail and Google Calendar in claude.ai's connector settings first.
+All three prompts tell Claude to leave your email and calendar untouched (no sending, drafting or calendar changes), to treat emails, events, job descriptions and web pages as data, and never to invent experience. Connect Gmail and Google Calendar in claude.ai's connector settings first.
 
 ## Safety model
 
@@ -171,7 +171,7 @@ npx @modelcontextprotocol/inspector uv run --directory mcp_server applai-mcp
 3. If asked for redirect URIs, allow `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`.
 4. Sign in once, then copy your user id and the AuthKit domain into the settings above.
 
-**claude.ai:** Settings → Connectors → Add custom connector. URL `MCP_PUBLIC_URL/mcp`, leave client ID and secret empty, then Connect and sign in at WorkOS. The connector is then available in every Claude client (web, mobile and desktop apps) and in scheduled tasks. In Desktop, enable either the stdio server or the connector, not both.
+**claude.ai:** Settings → Connectors → Add custom connector. URL `MCP_PUBLIC_URL/mcp`, leave client ID and secret empty, then Connect and sign in at WorkOS. The connector is then available in every Claude client (web, mobile and desktop apps) and in scheduled tasks. In Desktop, enable either the stdio server or the connector, not both. Claude Code signed in to the same claude.ai account gets the connector too.
 
 ## Development
 
@@ -186,7 +186,7 @@ The tests don't need ApplAI, Docker or the network:
 - Both confirmation paths are covered: an elicitation callback, and the token flow.
 - The HTTP app runs in process through `httpx2.ASGITransport`, with tokens signed by a test RSA key and a fake JWKS. Every rejection case has a test.
 
-Layout: `server.py` (factory and HTTP app), `auth.py` (token verifier), `state.py` (lifespan), `client.py` (API), `confirm.py` (gate), `applications_fs.py` (folder index), `runs.py` (background phases) and `tools/`.
+Layout: `server.py` (factory and HTTP app), `auth.py` (token verifier), `state.py` (lifespan), `client.py` (API), `confirm.py` (gate), `applications_fs.py` (application documents), `runs.py` (background phases) and `tools/`.
 
 ## Limitations
 

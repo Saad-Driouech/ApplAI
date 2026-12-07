@@ -14,7 +14,8 @@ from pydantic import BaseModel
 
 from applai_mcp import models
 from conftest import (
-    COMMITTED, SCORING_CONTEXT, FakeApi, JD, body, call, candidate, draft, job, resolve_response, watched,
+    COMMITTED, SCORING_CONTEXT, FakeApi, JD, body, call, candidate, draft, job, match, resolve_response, watched,
+    with_history,
 )
 
 API_MODELS = Path(__file__).resolve().parents[2] / "src" / "api_models.py"
@@ -47,6 +48,12 @@ MIRRORS: dict[type[BaseModel], type[BaseModel]] = {
     models.BoardCandidate: api.BoardCandidate,
     models.WatchedCompany: api.WatchedCompany,
     models.WatchResult: api.WatchResponse,
+    models.ApplicationEvent: api.ApplicationEvent,
+    models.ApplicationSummary: api.ApplicationSummary,
+    models.ApplicationWithHistory: api.ApplicationWithHistory,
+    models.ApplicationMatch: api.ApplicationMatch,
+    models.RegisterResult: api.RegisterResponse,
+    models.StatusResult: api.StatusResponse,
 }
 # Fields the MCP server adds for Claude; they are never read from the API
 MCP_ONLY = {(models.GenerateResult, "next_step")}
@@ -92,6 +99,8 @@ def test_mirror_matches_api_model(mirror):
     (api.JobsToScoreResponse, "jobs"), (api.ScoresResponse, "results"),
     (api.DuplicatesResponse, "matches"), (api.JobListResponse, "jobs"),
     (api.DetectResponse, "candidates"), (api.WatchlistResponse, "companies"), (api.IngestResponse, "results"),
+    (api.ApplicationListResponse, "applications"), (api.SimilarApplicationsResponse, "matches"),
+    (api.UnregisteredFoldersResponse, "folders"), (api.UnregisteredFolder, "path"),
 ], ids=lambda v: v if isinstance(v, str) else v.__name__)
 def test_envelope_keys_the_client_unwraps(model, key):
     assert key in model.model_fields
@@ -120,6 +129,8 @@ def _assert_known_fields(model: type[BaseModel], data: dict) -> None:
     (api.GenerateResponse, COMMITTED),
     (api.WatchedCompany, watched()),
     (api.BoardCandidate, candidate()),
+    (api.ApplicationMatch, match()),
+    (api.ApplicationWithHistory, with_history()),
     *[(model, FakeApi().routes[route]) for route, model in [
         ("GET /jobs", api.JobListResponse), ("GET /jobs/duplicates", api.DuplicatesResponse)]],
 ], ids=lambda v: v.__name__ if isinstance(v, type) else "")
@@ -161,6 +172,22 @@ class TestRequestBodies:
             await call(client, "watch_company", {"name": "Helsing", "careers_url": "https://helsing.ai/careers"})
         _assert_known_fields(api.DetectRequest, body(fake_api.calls("POST /watchlist/detect")[0]))
         _assert_known_fields(api.WatchRequest, body(fake_api.calls("POST /watchlist")[0]))
+
+    async def test_applications(self, make_client, fake_api):
+        fake_api.routes["POST /applications"] = {"application": with_history(), "job_created": True,
+                                                 "application_created": True, "status_changed": True}
+        fake_api.routes["POST /applications/a1/status"] = {"application": with_history(), "changed": True}
+        async with make_client() as client:
+            await call(client, "register_application", {
+                "company": "SAP", "title": "AI Engineer", "country": "de", "city": "Berlin", "jd_text": JD,
+                "folder_path": "germany/SAP/AI_Engineer", "source_url": "https://sap.com/1", "status": "interviewing",
+                "applied_at": "2026-12-01", "priority": "high", "note": "Referral"})
+            for status in models.AppStatus.__origin__.__args__:
+                await call(client, "update_application_status", {
+                    "application_id": "a1", "status": status, "changed_at": "2026-12-01", "priority": "low", "note": "x"})
+        _assert_known_fields(api.RegisterRequest, body(fake_api.calls("POST /applications")[0]))
+        for request in fake_api.calls("POST /applications/a1/status"):
+            _assert_known_fields(api.StatusRequest, body(request))
 
     @pytest.mark.parametrize("source", [
         {"job_id": "j1"},

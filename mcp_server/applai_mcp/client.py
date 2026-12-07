@@ -9,6 +9,9 @@ import httpx2
 from applai_mcp import errors
 from applai_mcp.config import Settings
 from applai_mcp.models import (
+    ApplicationMatch,
+    ApplicationSummary,
+    ApplicationWithHistory,
     BoardCandidate,
     Draft,
     GenerateResult,
@@ -18,9 +21,11 @@ from applai_mcp.models import (
     JobSummary,
     JobToScore,
     PrefilterResult,
+    RegisterResult,
     ResolvedPosting,
     ScoreOutcome,
     ScoringContext,
+    StatusResult,
     WatchedCompany,
     WatchResult,
 )
@@ -105,8 +110,33 @@ class ApplAIClient:
         data = await self._request("GET", "/jobs/duplicates", params={"company": company, "title": title})
         return [JobSummary.model_validate(j) for j in data["matches"]]
 
-    async def stats(self) -> dict[str, int]:
-        return (await self._request("GET", "/stats"))["jobs"]
+    async def stats(self) -> dict[str, dict[str, int]]:
+        """Counts under 'jobs' (pipeline status) and 'by_application_status'."""
+        return await self._request("GET", "/stats")
+
+    async def list_applications(self, **filters: Any) -> list[ApplicationSummary]:
+        params = {k: v for k, v in filters.items() if v is not None}
+        data = await self._request("GET", "/applications", params=params)
+        return [ApplicationSummary.model_validate(a) for a in data["applications"]]
+
+    async def get_application(self, application_id: str) -> ApplicationWithHistory:
+        return ApplicationWithHistory.model_validate(
+            await self._request("GET", f"/applications/{quote(application_id, safe='')}"))
+
+    async def similar_applications(self, company: str, title: str | None = None) -> list[ApplicationMatch]:
+        params = {k: v for k, v in (("company", company), ("title", title)) if v}
+        data = await self._request("GET", "/applications/similar", params=params)
+        return [ApplicationMatch.model_validate(m) for m in data["matches"]]
+
+    async def unregistered_folders(self) -> list[str]:
+        return [f["path"] for f in (await self._request("GET", "/applications/unregistered-folders"))["folders"]]
+
+    async def register_application(self, payload: dict[str, Any]) -> RegisterResult:
+        return RegisterResult.model_validate(await self._request("POST", "/applications", json=payload))
+
+    async def set_application_status(self, application_id: str, payload: dict[str, Any]) -> StatusResult:
+        return StatusResult.model_validate(await self._request(
+            "POST", f"/applications/{quote(application_id, safe='')}/status", json=payload))
 
     async def feedback(self) -> dict[str, Any]:
         return await self._request("GET", "/feedback")

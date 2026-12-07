@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Optional
 
-import anyio
 from mcp.server.mcpserver import Context, ElicitationResult, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
@@ -30,7 +29,7 @@ from applai_mcp.models import (
     Title,
 )
 from applai_mcp.state import AppState, state
-from applai_mcp.tools.scoring import READ_ONLY, job_payload
+from applai_mcp.tools.scoring import READ_ONLY, describe, job_payload
 
 Phase = Literal["scrape", "score", "generate", "deliver"]
 CvTex = Annotated[str, Field(min_length=100, max_length=100_000,
@@ -83,9 +82,9 @@ async def _generate_preview(s: AppState, draft_id: str) -> Preview:
     }
     if draft.warnings:
         details["Warnings"] = "; ".join(draft.warnings)
-    folders = await anyio.to_thread.run_sync(s.fs.find, draft.company, draft.title)
-    if folders:
-        details["Existing folders"] = ", ".join(m.application.path for m in folders[:3])
+    existing = await s.api.similar_applications(draft.company, draft.title)
+    if existing:
+        details["Existing applications"] = "; ".join(describe(m) for m in existing[:3])
     return Preview(action=f"Generate an application for {draft.title} at {draft.company}",
                    side_effects=effects, details=details)
 
@@ -99,7 +98,7 @@ async def _approve_generate(ctx: Context, draft_id: str, confirmation_token: Opt
 async def _phase_preview(s: AppState, phase: str) -> Preview:
     details = {}
     if phase in PHASE_BACKLOG:
-        counts = await s.api.stats()
+        counts = (await s.api.stats())["jobs"]
         details[f"Jobs currently '{PHASE_BACKLOG[phase]}'"] = counts.get(PHASE_BACKLOG[phase], 0)
     return Preview(action=f"Run the ApplAI '{phase}' phase", side_effects=PHASE_EFFECTS[phase], details=details)
 

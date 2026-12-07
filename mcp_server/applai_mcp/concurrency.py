@@ -30,11 +30,11 @@ async def gather(*calls: Callable[[], Awaitable[Any]]) -> list[Any]:
 
 
 def degrade(call: Callable[[], Awaitable[Any]], warnings: list[str], fallback: Any = None):
-    """Wrap an ApplAI call so its failure becomes a warning, letting filesystem results still return."""
+    """Wrap an optional ApplAI call so its failure becomes a warning and the rest still returns."""
     async def wrapped() -> Any:
         try:
             return await call()
         except ApplAIError as exc:
-            warnings.append(f"Pipeline data unavailable: {exc}")
+            warnings.append(f"Some data is unavailable: {exc}")
             return fallback
     return wrapped

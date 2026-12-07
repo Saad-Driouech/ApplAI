@@ -1,32 +1,58 @@
 """Tests for get_application and the connector-composition prompts."""
-import httpx2
 import pytest
 
-from conftest import JD, call, job, write
+from conftest import JD, application, call, call_error, job, match, with_history, write
 
 pytestmark = pytest.mark.anyio
 
+LIO = {"company": "Lio", "title": "Forward Deployed Engineer", "folder_path": "germany/Lio/Forward_Deployed_Engineer"}
 
-async def test_folder_with_jd_and_prep_notes(make_client, apps_dir):
+
+def has(fake_api, *apps):
+    """Applications the API knows: (title_similarity, overrides for application())."""
+    fake_api.routes["GET /applications/similar"] = {"matches": [match(sim, **over) for sim, over in apps]}
+    for _, over in apps:
+        app = application(**over)
+        fake_api.routes[f"GET /applications/{app['application_id']}"] = with_history(**app)
+
+
+async def test_history_jd_and_prep_notes(make_client, fake_api, apps_dir):
     write(apps_dir, "germany/Lio/Forward_Deployed_Engineer/JD.txt", "About the job: build agents.")
+    has(fake_api, (None, LIO))
     async with make_client() as client:
         out = await call(client, "get_application", {"company": "Lio"})
     assert out["found"] is True and out["warnings"] == []
-    [folder] = out["folders"]
-    assert folder["jd_text"] == "About the job: build agents."
-    assert [n["content"] for n in folder["prep_notes"]] == ["# Prep"]
-    assert folder["other_prep_files"] == []
+    [app] = out["applications"]
+    assert app["application"]["app_status"] == "applied" and app["events"][0]["changed_at"] == "2026-09-16"
+    assert app["jd_text"] == "About the job: build agents."
+    assert [n["content"] for n in app["prep_notes"]] == ["# Prep"]
+    assert app["other_prep_files"] == []
     assert out["gmail_query"].startswith('"Lio" (interview OR')
     assert out["calendar_query"] == "Lio"
 
 
-async def test_long_files_are_truncated(make_client, apps_dir, monkeypatch):
+async def test_without_folder_uses_the_stored_description(make_client, fake_api):
+    has(fake_api, (None, {"folder_path": None}))
+    async with make_client() as client:
+        out = await call(client, "get_application", {"company": "SAP"})
+    assert out["applications"][0]["jd_text"] == "Stored JD" and out["warnings"] == []
+
+
+async def test_missing_folder_is_a_warning(make_client, fake_api):
+    has(fake_api, (None, {"folder_path": "germany/SAP/Gone"}))
+    async with make_client() as client:
+        out = await call(client, "get_application", {"company": "SAP"})
+    assert out["applications"][0]["jd_text"] == "Stored JD" and "not synced yet" in out["warnings"][0]
+
+
+async def test_long_files_are_truncated(make_client, fake_api, apps_dir, monkeypatch):
     import applai_mcp.tools.prep as prep
     monkeypatch.setattr(prep, "MAX_JD_CHARS", 10)
     write(apps_dir, "germany/Lio/Forward_Deployed_Engineer/JD.txt", "x" * 50)
+    has(fake_api, (None, LIO))
     async with make_client() as client:
-        folder = (await call(client, "get_application", {"company": "Lio"}))["folders"][0]
-    assert (len(folder["jd_text"]), folder["jd_truncated"]) == (10, True)
+        app = (await call(client, "get_application", {"company": "Lio"}))["applications"][0]
+    assert (len(app["jd_text"]), app["jd_truncated"]) == (10, True)
 
 
 async def test_pipeline_jobs_ranked_by_role_with_descriptions(make_client, fake_api):
@@ -41,40 +67,56 @@ async def test_pipeline_jobs_ranked_by_role_with_descriptions(make_client, fake_
     assert fake_api.calls("GET /jobs")[0].url.params["company"] == "Acme"
 
 
-async def test_role_without_folder_falls_back_to_company_folders(make_client):
+async def test_jobs_with_an_application_are_not_listed_twice(make_client, fake_api):
+    has(fake_api, (None, {"job_id": "j1", "company": "Acme", "folder_path": None}))
+    fake_api.routes["GET /jobs"] = {"count": 1, "jobs": [job(id="j1")]}
+    async with make_client() as client:
+        out = await call(client, "get_application", {"company": "Acme"})
+    assert len(out["applications"]) == 1 and out["pipeline_jobs"] == []
+
+
+async def test_unknown_role_falls_back_to_all_applications(make_client, fake_api):
+    has(fake_api, (0.2, {}))
     async with make_client() as client:
         out = await call(client, "get_application", {"company": "SAP", "role": "Data Analyst"})
-    assert [f["application"]["path"] for f in out["folders"]] == ["germany/SAP/Forward_Deployed_AI_Engineer"]
-    assert "No folder matches the role" in out["warnings"][0]
+    assert [a["application"]["application_id"] for a in out["applications"]] == ["a1"]
+    assert "No application matches the role" in out["warnings"][0]
 
 
-async def test_role_narrows_folders(make_client, apps_dir):
-    write(apps_dir, "germany/SAP/AI_Research_Engineer/Saad_Driouech_SAP_CV.pdf")
+async def test_role_narrows_applications(make_client, fake_api):
+    has(fake_api, (1.0, {"application_id": "a2", "title": "AI Research Engineer"}), (0.4, {}))
     async with make_client() as client:
         out = await call(client, "get_application", {"company": "SAP", "role": "AI Research Engineer"})
-    assert [f["application"]["path"] for f in out["folders"]] == ["germany/SAP/AI_Research_Engineer"]
+    assert [a["application"]["application_id"] for a in out["applications"]] == ["a2"]
+    assert fake_api.calls("GET /applications/similar")[0].url.params["title"] == "AI Research Engineer"
 
 
-async def test_api_down_still_returns_folders(make_client, fake_api):
-    def refuse(request):
-        raise httpx2.ConnectError("refused")
-    fake_api.routes["GET /jobs"] = refuse
+async def test_many_applications_are_capped(make_client, fake_api):
+    has(fake_api, *[(None, {"application_id": f"a{i}", "folder_path": None}) for i in range(8)])
     async with make_client() as client:
-        out = await call(client, "get_application", {"company": "Lio"})
-    assert out["found"] is True and out["pipeline_jobs"] == []
-    assert "docker compose up" in out["warnings"][0]
+        out = await call(client, "get_application", {"company": "SAP"})
+    assert len(out["applications"]) == 6 and "6 of 8" in out["warnings"][0]
+
+
+async def test_api_error_is_reported(make_client, fake_api):
+    fake_api.routes["GET /applications/similar"] = (401, {"detail": "Invalid or missing API key"})
+    async with make_client() as client:
+        assert "APPLAI_API_KEY" in await call_error(client, "get_application", {"company": "Lio"})
 
 
 async def test_nothing_found(make_client):
     async with make_client() as client:
         out = await call(client, "get_application", {"company": "Nowhere Inc"})
-    assert out["found"] is False and out["folders"] == [] and out["pipeline_jobs"] == []
+    assert out["found"] is False and out["applications"] == [] and out["pipeline_jobs"] == []
 
 
-async def test_gmail_query_strips_quote_injection(make_client):
+@pytest.mark.parametrize("company, start", [
+    ('Acme" OR from:me "x', '"Acme OR from:me x" ('), ("Michael Page (agency)", '"Michael Page" ('),
+])
+async def test_gmail_query_name(make_client, company, start):
     async with make_client() as client:
-        out = await call(client, "get_application", {"company": 'Acme" OR from:me "x'})
-    assert out["gmail_query"].startswith('"Acme OR from:me x" (')
+        out = await call(client, "get_application", {"company": company})
+    assert out["gmail_query"].startswith(start)
 
 
 class TestPrompts:
@@ -123,3 +165,4 @@ class TestPrompts:
             result = await client.get_prompt("application_status", {"company": "SAP"})
         text = result.messages[0].content.text
         assert 'company="SAP"\n' in text and "role=" not in text
+        assert "stop until I answer" in text and "Only after my yes" in text

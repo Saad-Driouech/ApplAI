@@ -49,8 +49,26 @@ def draft(**overrides: Any) -> dict:
 
 COMMITTED = {"job_id": "j1", "application_id": DRAFT_ID, "status": "delivered", "score": 8.0,
              "cv_path": f"/w/.pending/{DRAFT_ID}/cv.pdf", "cover_letter_path": f"/w/.pending/{DRAFT_ID}/cover_letter.pdf",
-             "approved_dir": "germany/Aleph_Alpha"}
+             "approved_dir": "germany/Acme/AI_Engineer"}
 COMMIT = f"POST /drafts/{DRAFT_ID}/commit"
+
+
+def application(**overrides: Any) -> dict:
+    base = {"application_id": "a1", "job_id": "m1", "company": "SAP", "title": "Forward Deployed AI Engineer",
+            "city": None, "country": "DE", "source": "manual", "source_url": None, "pipeline_status": "approved",
+            "score": None, "app_status": "applied", "applied_at": "2026-09-16", "applied_at_estimated": False,
+            "status_changed_at": "2026-09-16", "priority": None,
+            "folder_path": "germany/SAP/Forward_Deployed_AI_Engineer", "last_activity": "2026-09-16"}
+    return {**base, **overrides}
+
+
+def with_history(**overrides: Any) -> dict:
+    return {**application(), "description": "Stored JD",
+            "events": [{"status": "applied", "changed_at": "2026-09-16", "origin": "user", "note": None}], **overrides}
+
+
+def match(title_similarity: float | None = 1.0, **overrides: Any) -> dict:
+    return {"application": application(**overrides), "company_similarity": 1.0, "title_similarity": title_similarity}
 
 
 def watched(**overrides: Any) -> dict:
@@ -71,7 +89,11 @@ class FakeApi:
 
     def __init__(self) -> None:
         self.routes: dict[str, Any] = {
-            "GET /stats": {"jobs": {"new": 4, "queued": 1, "ready": 2, "approved": 1}},
+            "GET /stats": {"jobs": {"new": 4, "queued": 1, "ready": 2, "approved": 1},
+                           "by_application_status": {"applied": 3, "rejected": 2}},
+            "GET /applications": {"count": 0, "applications": []},
+            "GET /applications/similar": {"matches": []},
+            "GET /applications/unregistered-folders": {"count": 0, "folders": []},
             "GET /feedback": {"total_decisions": 4, "overall_approval_rate": 0.5, "current_threshold": 6.0,
                               "recommended_threshold": 6.5, "recommendation": "Raise slightly"},
             "GET /jobs": {"count": 0, "jobs": []},
@@ -131,10 +153,6 @@ def apps_dir(tmp_path: Path) -> Path:
     write(root, "germany/Lio/Forward_Deployed_Engineer/Saad_Driouech_Lio_CV.tex")
     write(root, "germany/Lio/Forward_Deployed_Engineer/Lio_Call_Prep.md", "# Prep")
     write(root, "germany/Lio/Forward_Deployed_Engineer/Lio_Call_Prep.pdf")
-    write(root, "germany/Acme/Saad_Driouech_Acme_CV.pdf")
-    write(root, "germany/Acme/Saad_Driouech_Acme_Cover_Letter.pdf")
-    write(root, "uae/Vatic/Research/JD.txt")
-    write(root, "resumes/tex/Saad_Driouech_1page_CV.tex")
     return root
 
 

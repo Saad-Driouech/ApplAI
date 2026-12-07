@@ -3,23 +3,22 @@ from __future__ import annotations
 
 from typing import Optional
 
-import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from applai_mcp.models import (
+    ApplicationMatch,
     Company,
     Country,
     DuplicateCheck,
     JdText,
     JobId,
-    JobSummary,
     JobUrl,
     ScoringContextResult,
     Title,
 )
-from applai_mcp.concurrency import degrade, gather
+from applai_mcp.concurrency import gather
 from applai_mcp.state import state
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -37,6 +36,16 @@ def job_payload(jd_text: Optional[str], url: Optional[str], title: Optional[str]
     return {k: v for k, v in payload.items() if v}
 
 
+def describe(match: ApplicationMatch) -> str:
+    """'AI Engineer: rejected, applied 2026-06-16'."""
+    app = match.application
+    status = app.app_status or "not sent yet"
+    if app.applied_at:
+        day = app.applied_at[:10]
+        status = f"applied {day}" if status == "applied" else f"{status}, applied {day}"
+    return f"{app.title}: {status}"
+
+
 def register(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY_OPEN)
     async def get_scoring_context(
@@ -52,7 +61,7 @@ def register(server: MCPServer) -> None:
         """
         Everything needed to score a job against the candidate profile yourself: the sanitized posting,
         the scoring rubric, the profile, learned preferences and the threshold, plus pipeline duplicates
-        and existing application folders. Give one of: the pasted job description (jd_text), a public
+        and the user's applications to the same company. Give one of: the pasted job description (jd_text), a public
         https URL, or a pipeline job_id. Nothing is stored.
         """
         if sum(bool(v) for v in (jd_text, url, job_id)) != 1:
@@ -68,35 +77,31 @@ def register(server: MCPServer) -> None:
                 s.api.scoring_context,
             )
             company, title = posting.job.company, posting.job.title
-        existing = await anyio.to_thread.run_sync(s.fs.find, company, title or None) if company else []
+        existing = await s.api.similar_applications(company, title) if company else []
         return ScoringContextResult(posting=posting, job=job, context=context, existing_applications=existing)
 
     @server.tool(annotations=READ_ONLY)
     async def check_duplicate(ctx: Context, company: Company, title: Title) -> DuplicateCheck:
         """
         Check whether a job was already seen or applied to: exact match in the ApplAI pipeline
-        (normalized company + title) and fuzzy match against application folders in job_applications/.
+        (normalized company + title) and fuzzy match against every application to the company.
         """
         s = state(ctx)
-        warnings: list[str] = []
-        pipeline: list[JobSummary] = await degrade(lambda: s.api.duplicates(company, title), warnings, [])()
-        folders = await anyio.to_thread.run_sync(s.fs.find, company, title)
-
-        same_role = [m for m in folders if m.title_similarity is not None
-                     and m.title_similarity >= SAME_ROLE_SIMILARITY]
+        pipeline, applications = await gather(lambda: s.api.duplicates(company, title),
+                                              lambda: s.api.similar_applications(company, title))
+        same_role = [m for m in applications if (m.title_similarity or 0) >= SAME_ROLE_SIMILARITY]
         parts = []
         if pipeline:
             parts.append(f"pipeline has {len(pipeline)} matching job(s) "
                          f"(status: {', '.join(sorted({j.status for j in pipeline}))})")
         if same_role:
-            parts.append(f"{len(same_role)} application folder(s) for a similar role "
-                         f"({', '.join(m.application.path for m in same_role[:3])})")
-        elif folders:
-            parts.append(f"{len(folders)} folder(s) for this company but a different or unnamed role")
+            parts.append(f"{len(same_role)} application(s) for a similar role "
+                         f"({'; '.join(describe(m) for m in same_role[:3])})")
+        elif applications:
+            parts.append(f"{len(applications)} application(s) to this company but for a different role")
         return DuplicateCheck(
             is_duplicate=bool(pipeline or same_role),
-            summary="; ".join(parts) or "No matches in the pipeline or application folders",
+            summary="; ".join(parts) or "No matching pipeline job or application",
             pipeline_matches=pipeline,
-            filesystem_matches=folders,
-            warnings=warnings,
+            applications=applications,
         )

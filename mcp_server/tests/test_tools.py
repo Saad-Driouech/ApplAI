@@ -7,16 +7,17 @@ from mcp_types import ElicitResult
 
 from applai_mcp.server import create_server
 from conftest import (
-    COMMIT, COMMITTED, DRAFT_ID, JD, body, call, call_error, candidate, draft, job, resolve_response, watched,
+    COMMIT, COMMITTED, DRAFT_ID, JD, application, body, call, call_error, candidate, draft, job, match,
+    resolve_response, watched, with_history,
 )
 
 pytestmark = pytest.mark.anyio
 
 READ_ONLY_TOOLS = {"get_scoring_context", "check_duplicate", "list_applications", "get_stats", "get_pipeline_run",
-                   "get_application", "get_generation_context", "list_watched_companies"}
+                   "get_application", "get_generation_context", "list_watched_companies", "list_jobs"}
 GATED_TOOLS = {"generate_application", "run_pipeline_phase"}
 STORE_TOOLS = {"list_jobs_to_score", "record_scores", "draft_application", "watch_company", "unwatch_company",
-               "add_jobs"}
+               "add_jobs", "register_application", "update_application_status"}
 
 
 async def test_tool_catalogue_and_annotations(make_client):
@@ -35,13 +36,16 @@ async def test_tool_catalogue_and_annotations(make_client):
 
 
 class TestScoringContext:
-    async def test_posting_text_with_rubric_and_existing_folders(self, make_client, fake_api):
+    async def test_posting_text_with_rubric_and_existing_applications(self, make_client, fake_api):
+        fake_api.routes["GET /applications/similar"] = {"matches": [match(company="Acme")]}
         async with make_client() as client:
             out = await call(client, "get_scoring_context", {"jd_text": JD, "company": "Acme", "country": "de"})
         assert body(fake_api.calls("POST /jobs/resolve")[0]) == {"description": JD, "company": "Acme", "country": "DE"}
         assert out["posting"]["description"] == JD and out["job"] is None
         assert out["context"]["threshold"] == 6.0 and out["context"]["rubric"].startswith("## Scoring Rubric")
-        assert [m["application"]["path"] for m in out["existing_applications"]] == ["germany/Acme"]
+        assert [m["application"]["company"] for m in out["existing_applications"]] == ["Acme"]
+        assert dict(fake_api.calls("GET /applications/similar")[0].url.params) == {"company": "Acme",
+                                                                                   "title": "AI Engineer"}
         assert "ask before writing" in out["next_step"]
 
     async def test_pipeline_job_uses_clean_description(self, make_client, fake_api):
@@ -50,7 +54,7 @@ class TestScoringContext:
             out = await call(client, "get_scoring_context", {"job_id": "j1"})
         assert fake_api.calls("GET /jobs/j1")[0].url.params["clean"] == "true"
         assert out["job"]["description"] == JD and out["posting"] is None
-        assert out["existing_applications"][0]["application"]["company"] == "SAP"
+        assert fake_api.calls("GET /applications/similar")[0].url.params["company"] == "SAP"
 
     @pytest.mark.parametrize("args", [{}, {"jd_text": JD, "url": "https://jobs.example.com/1"},
                                       {"jd_text": JD, "job_id": "j1"}])
@@ -171,64 +175,107 @@ class TestWatchlist:
 
 
 class TestCheckDuplicate:
-    async def test_pipeline_and_folder_matches(self, make_client, fake_api):
+    async def test_pipeline_and_application_matches(self, make_client, fake_api):
         fake_api.routes["GET /jobs/duplicates"] = {"dedup_key": "sap|x", "matches": [job(company="SAP")]}
+        fake_api.routes["GET /applications/similar"] = {"matches": [match(app_status="rejected")]}
         async with make_client() as client:
             out = await call(client, "check_duplicate", {"company": "SAP", "title": "Forward Deployed AI Engineer"})
         assert out["is_duplicate"] is True
-        assert "pipeline has 1" in out["summary"] and "similar role" in out["summary"]
+        assert "pipeline has 1" in out["summary"] and "rejected, applied 2026-09-16" in out["summary"]
 
-    async def test_same_company_other_role_is_not_a_duplicate(self, make_client):
+    async def test_same_company_other_role_is_not_a_duplicate(self, make_client, fake_api):
+        fake_api.routes["GET /applications/similar"] = {"matches": [match(0.3)]}
         async with make_client() as client:
             out = await call(client, "check_duplicate", {"company": "SAP", "title": "Data Analyst"})
-        assert out["is_duplicate"] is False and "different" in out["summary"]
+        assert out["is_duplicate"] is False and "different role" in out["summary"]
 
 
 class TestListApplications:
-    async def test_merges_approved_job_with_flat_folder(self, make_client, fake_api):
-        approved = job(status="approved", application_id="a1", decision_at="2026-10-21T09:00:00+00:00")
-
-        def jobs(request):
-            matches = [approved] if request.url.params["status"] == "approved" else []
-            return {"count": len(matches), "jobs": matches}
-        fake_api.routes["GET /jobs"] = jobs
+    async def test_filters_and_truncation(self, make_client, fake_api):
+        fake_api.routes["GET /applications"] = {"count": 3, "applications": [
+            application(application_id=f"a{i}") for i in range(3)]}
         async with make_client() as client:
-            out = await call(client, "list_applications", {"country": "de"})
+            out = await call(client, "list_applications", {
+                "app_status": "applied", "priority": "high", "country": "de", "company": "SAP",
+                "since": "2026-09-01", "include_unsent": True, "limit": 2})
+        assert (out["count"], out["truncated"], len(out["applications"])) == (2, True, 2)
+        assert dict(fake_api.calls("GET /applications")[0].url.params) == {
+            "app_status": "applied", "priority": "high", "country": "DE", "company": "SAP", "since": "2026-09-01",
+            "include_unsent": "true", "limit": "3"}
 
-        assert {r.url.params["status"] for r in fake_api.calls("GET /jobs")} == {"ready", "delivered", "approved",
-                                                                                "rejected"}
-        acme = next(r for r in out["applications"] if r["company"] == "Acme")
-        assert (acme["source"], acme["job_id"], acme["path"], acme["status"]) == ("both", "j1", "germany/Acme",
-                                                                                   "approved")
-        assert all(r["country"] == "DE" for r in out["applications"])
-        assert out["count"] == 3
+    async def test_rejects_pipeline_statuses(self, make_client, fake_api):
+        async with make_client() as client:
+            await call_error(client, "list_applications", {"app_status": "queued"})
+        assert fake_api.requests == []
 
-    async def test_status_filter_skips_folders(self, make_client, fake_api):
+    async def test_list_jobs_by_pipeline_status(self, make_client, fake_api):
         fake_api.routes["GET /jobs"] = {"count": 1, "jobs": [job()]}
         async with make_client() as client:
-            out = await call(client, "list_applications", {"status": "queued"})
-        assert [r["source"] for r in out["applications"]] == ["pipeline"]
+            out = await call(client, "list_jobs", {"status": "queued", "min_score": 7})
+        assert (out["count"], out["truncated"], out["jobs"][0]["id"]) == (1, False, "j1")
+        assert dict(fake_api.calls("GET /jobs")[0].url.params) == {"status": "queued", "min_score": "7.0", "limit": "51"}
 
-    async def test_stage_filter_skips_pipeline(self, make_client, fake_api):
+
+class TestRecordApplications:
+    REGISTERED = {"application": with_history(), "job_created": True, "application_created": True,
+                  "status_changed": True}
+
+    async def test_register_hand_prepared(self, make_client, fake_api):
+        fake_api.routes["POST /applications"] = self.REGISTERED
         async with make_client() as client:
-            out = await call(client, "list_applications", {"stage": "interviewing"})
-        assert [r["path"] for r in out["applications"]] == ["germany/Lio/Forward_Deployed_Engineer"]
-        assert fake_api.calls("GET /jobs") == []
+            out = await call(client, "register_application", {
+                "company": "SAP", "title": "AI Engineer", "country": "de", "folder_path": "germany/SAP/AI_Engineer",
+                "applied_at": "2026-12-07", "priority": "high"})
+        assert out["application"]["events"][0]["status"] == "applied"
+        assert body(fake_api.calls("POST /applications")[0]) == {
+            "company": "SAP", "title": "AI Engineer", "country": "DE", "folder_path": "germany/SAP/AI_Engineer",
+            "applied_at": "2026-12-07", "priority": "high", "status": "applied"}
 
-    async def test_limit_reports_truncation(self, make_client):
+    async def test_register_not_sent_yet(self, make_client, fake_api):
+        fake_api.routes["POST /applications"] = self.REGISTERED
         async with make_client() as client:
-            out = await call(client, "list_applications", {"source": "filesystem", "limit": 2})
-        assert out["count"] == 2 and out["truncated"] is True
+            await call(client, "register_application", {"job_id": "j1", "status": None})
+        assert body(fake_api.calls("POST /applications")[0]) == {"job_id": "j1", "status": None}
+
+    async def test_register_needs_a_job(self, make_client, fake_api):
+        async with make_client() as client:
+            assert "company, title and country" in await call_error(client, "register_application", {"company": "SAP"})
+        assert fake_api.requests == []
+
+    async def test_update_status(self, make_client, fake_api):
+        fake_api.routes["POST /applications/a1/status"] = {"application": with_history(app_status="rejected"),
+                                                           "changed": True}
+        async with make_client() as client:
+            out = await call(client, "update_application_status", {
+                "application_id": "a1", "status": "rejected", "changed_at": "2026-12-01", "note": "Email"})
+        assert out["changed"] is True and out["application"]["app_status"] == "rejected"
+        assert body(fake_api.calls("POST /applications/a1/status")[0]) == {
+            "status": "rejected", "changed_at": "2026-12-01", "note": "Email"}
+
+    async def test_unknown_application(self, make_client, fake_api):
+        fake_api.routes["POST /applications/nope/status"] = (404, {"detail": "Application nope not found"})
+        async with make_client() as client:
+            assert "nope not found" in await call_error(
+                client, "update_application_status", {"application_id": "nope", "status": "offer"})
 
 
-async def test_get_stats_combines_sources(make_client):
-    async with make_client() as client:
-        out = await call(client, "get_stats")
-    assert out["pipeline_status_counts"]["new"] == 4
-    assert out["approval_rate"] == 0.5 and out["recommended_threshold"] == 6.5
-    assert out["filesystem_by_stage"] == {"prepared": 2, "interviewing": 1, "researching": 1}
-    assert out["filesystem_by_country"][0] == {"country": "DE", "applications": 3, "interviewing": 1}
-    assert out["active_last_7_days"] == 4
+class TestStats:
+    async def test_applications_pipeline_and_unregistered_folders(self, make_client, fake_api):
+        fake_api.routes["GET /applications/unregistered-folders"] = {"count": 1, "folders": [
+            {"path": "germany/Lio/AI_Engineer", "country": "DE", "company": "Lio", "role": "AI Engineer",
+             "last_modified": "2026-12-06T10:00:00+00:00"}]}
+        async with make_client() as client:
+            out = await call(client, "get_stats")
+        assert out["application_status_counts"] == {"applied": 3, "rejected": 2}
+        assert out["pipeline_status_counts"]["new"] == 4
+        assert out["approval_rate"] == 0.5 and out["recommended_threshold"] == 6.5
+        assert out["unregistered_folders"] == ["germany/Lio/AI_Engineer"] and out["warnings"] == []
+
+    async def test_folder_check_failure_is_a_warning(self, make_client, fake_api):
+        fake_api.routes["GET /applications/unregistered-folders"] = (500, {"detail": "folder not mounted"})
+        async with make_client() as client:
+            out = await call(client, "get_stats")
+        assert out["unregistered_folders"] == [] and "not mounted" in out["warnings"][0]
 
 
 class TestApiErrors:
@@ -253,32 +300,6 @@ class TestApiErrors:
         fake_api.routes["POST /jobs/resolve"] = fail
         async with make_client() as client:
             assert expected in await call_error(client, "get_scoring_context", {"jd_text": JD})
-
-
-class TestApiDownFallsBackToFolders:
-    @pytest.fixture(autouse=True)
-    def api_down(self, fake_api):
-        def refuse(request):
-            raise httpx2.ConnectError("refused")
-        for route in ("GET /stats", "GET /feedback", "GET /jobs", "GET /jobs/duplicates"):
-            fake_api.routes[route] = refuse
-
-    async def test_list_applications(self, make_client):
-        async with make_client() as client:
-            out = await call(client, "list_applications")
-        assert out["count"] == 4 and len(out["warnings"]) == 1
-        assert "docker compose up" in out["warnings"][0]
-
-    async def test_check_duplicate(self, make_client):
-        async with make_client() as client:
-            out = await call(client, "check_duplicate", {"company": "SAP", "title": "Forward Deployed AI Engineer"})
-        assert out["is_duplicate"] is True and out["pipeline_matches"] == [] and len(out["warnings"]) == 1
-
-    async def test_get_stats(self, make_client):
-        async with make_client() as client:
-            out = await call(client, "get_stats")
-        assert out["pipeline_status_counts"] is None and out["approval_rate"] is None
-        assert out["filesystem_by_stage"]["prepared"] == 2 and len(out["warnings"]) == 1
 
 
 CV_TEX = "\\documentclass{article}\\begin{document}" + "Tailored CV. " * 20 + "\\end{document}"
@@ -351,19 +372,20 @@ class TestDraftApplication:
 @pytest.mark.usefixtures("draft_routes")
 class TestGenerateApplicationTokenFlow:
     async def test_preview_then_confirm(self, make_client, fake_api):
+        fake_api.routes["GET /applications/similar"] = {"matches": [match()]}
         async with make_client() as client:
             first = await call(client, "generate_application", {"draft_id": DRAFT_ID})
             assert first["status"] == "confirmation_required"
             details = first["preview"]["details"]
             assert details["Score"] == "8.0/10" and details["Pages"] == "CV 1 (limit 1), cover letter 1"
-            assert "germany/Acme" in details["Existing folders"]
+            assert details["Existing applications"] == "Forward Deployed AI Engineer: applied 2026-09-16"
             assert fake_api.calls(COMMIT) == []
 
             done = await call(client, "generate_application",
                               {"draft_id": DRAFT_ID, "confirmation_token": first["confirmation_token"]})
         assert done["status"] == "done" and done["result"]["application_id"] == DRAFT_ID
         assert done["message"] == ("Application for job j1 sent to Discord for your approval. "
-                                   "Approving it moves the files into job_applications/germany/Aleph_Alpha/.")
+                                   "Approving it moves the files into job_applications/germany/Acme/AI_Engineer/.")
         assert "Post it to Discord" in first["preview"]["side_effects"][-1]
         assert len(fake_api.calls(COMMIT)) == 1
         assert len(fake_api.calls(f"GET /drafts/{DRAFT_ID}")) == 1  # the preview is not recomputed on confirm
