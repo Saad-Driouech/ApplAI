@@ -2,7 +2,7 @@
 Read-only index of the job_applications/ folders.
 
 Layouts: nested <country>/<Company>/<Role_Slug>/ (JD.txt, CV, prep files)
-         flat   <country>/<Company>/ (CV + cover letter; also where approved bundles are promoted)
+         flat   <country>/<Company>/ (older layout: CV + cover letter directly inside)
 Hidden folders (.pending), archive folders and symlinks are skipped.
 """
 from __future__ import annotations

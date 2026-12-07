@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.logger import audit, get_logger
+from src.utils.file_manager import role_dir
 from src.utils.latex_safety import LatexCompileError, UnsafeLatexError, compile_tex, page_count, template_engine
 
 log = get_logger(__name__)
@@ -209,15 +210,5 @@ class CVGenerator:
             for img in template_dir.glob(pattern):
                 shutil.copy2(img, output_dir / img.name)
 
-    _COUNTRY_FOLDERS = {
-        "DE": "germany", "AE": "uae", "SA": "ksa",
-        "CH": "switzerland", "NL": "netherlands", "US": "us",
-        "QA": "qatar", "GB": "uk", "FR": "france",
-    }
-
     def _job_folder(self, job: dict) -> Path:
-        from src.utils.sanitize import sanitize_company_for_path
-        country_code = job.get("country", "").upper()
-        country_dir = self._COUNTRY_FOLDERS.get(country_code, country_code.lower() or "other")
-        company = sanitize_company_for_path(job.get("company", "unknown"))
-        return self._output_dir / country_dir / company
+        return role_dir(self._output_dir, job.get("country", ""), job.get("company", "unknown"), job.get("title", ""))

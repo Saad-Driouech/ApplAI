@@ -261,7 +261,7 @@ class TestDrafts:
         assert resp.status_code == 200
         body = resp.json()
         assert (body["application_id"], body["status"], body["delivery_error"]) == (draft_id, "delivered", None)
-        assert body["approved_dir"] == "germany/Acme"
+        assert body["approved_dir"] == "germany/Acme/ML_Engineer"
         assert deliveries.app_ids == [[draft_id]]
         assert _row(cfg, "j1")["status"] == "ready"  # the fake delivery leaves the DB as commit set it
         [app] = _applications(cfg)
@@ -310,7 +310,7 @@ class TestDrafts:
         with db.get_conn(cfg.paths.db_path) as conn:
             assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
         committed = client.post(f"/drafts/{body['draft_id']}/commit", headers=KEY).json()
-        assert committed["approved_dir"] == "germany/Acme"
+        assert committed["approved_dir"] == "germany/Acme/AI_Engineer"
         row = _row(cfg, committed["job_id"])
         assert (row["source"], row["status"], row["score"]) == ("mcp", "ready", 7.5)
 

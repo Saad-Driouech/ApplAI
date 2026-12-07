@@ -2,13 +2,14 @@
 File management for the generate → approve/reject workflow.
 
 Documents are generated into a temporary `.pending/{app_id}/` folder.
-On approval they are promoted to `{country}/{company}/` with proper naming.
+On approval they are promoted to `{country}/{company}/{role}/` with proper naming.
 On rejection the pending folder is deleted.
 """
 from __future__ import annotations
 
 import re
 import shutil
+from datetime import date
 from pathlib import Path
 
 from src.logger import get_logger
@@ -32,10 +33,31 @@ def pending_dir(working_dir: Path, app_id: str) -> Path:
     return working_dir / ".pending" / app_id
 
 
-def final_dir(working_dir: Path, country: str, company: str) -> Path:
+_GENDER_TAG = re.compile(r"\s*[\(\[]\s*(?:(?:[mfwdxn]\s*/\s*)+[mfwdxn]|all genders?|gn)\s*[\)\]]", re.IGNORECASE)
+
+
+def role_folder_name(title: str) -> str:
+    """'AI Engineer (m/f/d) - Berlin' -> 'AI_Engineer_Berlin'."""
+    text = _GENDER_TAG.sub("", title or "")
+    return re.sub(r"[^\w]+", "_", text).strip("_")[:60].rstrip("_") or "Unknown_Role"
+
+
+def role_dir(working_dir: Path, country: str, company: str, title: str) -> Path:
+    """<country>/<Company>/<Role>/"""
     code = country.upper()
     folder = COUNTRY_FOLDERS.get(code, code.lower() or "other")
-    return working_dir / folder / sanitize_company_for_path(company)
+    return working_dir / folder / sanitize_company_for_path(company) / role_folder_name(title)
+
+
+def final_dir(working_dir: Path, country: str, company: str, title: str) -> Path:
+    """The role folder, or the first free <Role>_YYYY-MM[_N] when it already holds files."""
+    base = role_dir(working_dir, country, company, title)
+    dated = f"{base.name}_{date.today():%Y-%m}"
+    dest, n = base, 1
+    while dest.is_dir() and any(dest.iterdir()):
+        dest = base.with_name(dated if n == 1 else f"{dated}_{n}")
+        n += 1
+    return dest
 
 
 def final_filenames(candidate_name: str, company: str) -> dict[str, str]:
@@ -55,20 +77,21 @@ def promote_to_final(
     working_dir: Path,
     country: str,
     company: str,
+    title: str,
     candidate_name: str,
 ) -> dict[str, str]:
     """
-    Move .tex and .pdf files from pending to the final country/company folder
+    Move .tex and .pdf files from pending to <country>/<Company>/<Role>/
     with the proper naming convention.
 
-    Returns a dict with keys cv_path and cover_letter_path (absolute strings).
+    Returns cv_path and cover_letter_path (absolute) and folder_path (relative to working_dir).
     """
     _require_pending_dir(pending)
     missing = [n for n in ("cv.pdf", "cover_letter.pdf") if not (pending / n).exists()]
     if missing:
         raise FileNotFoundError(f"Pending bundle {pending} is missing {missing}")
 
-    dest = final_dir(working_dir, country, company)
+    dest = final_dir(working_dir, country, company, title)
     dest.mkdir(parents=True, exist_ok=True)
     names = final_filenames(candidate_name, company)
 
@@ -90,6 +113,7 @@ def promote_to_final(
     return {
         "cv_path": str(dest / names["cv_pdf"]),
         "cover_letter_path": str(dest / names["cl_pdf"]),
+        "folder_path": dest.relative_to(working_dir).as_posix(),
     }
 
 

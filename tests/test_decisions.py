@@ -1,5 +1,6 @@
 """Tests for the Discord approve/reject handler (src/api.py::_process_decision)."""
 import uuid
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -8,7 +9,7 @@ import pytest
 
 import src.api as api
 import src.database as db
-from src.utils.file_manager import cleanup_pending, pending_dir
+from src.utils.file_manager import cleanup_pending, final_dir, pending_dir, role_folder_name
 
 
 @pytest.fixture
@@ -64,15 +65,17 @@ def _decision(env):
 class TestProcessDecision:
     def test_approve_promotes_files(self, env):
         api._process_decision(env.app_id, "approved", "m1")
-        assert (env.company_dir / "Jane_Doe_Acme_GmbH_CV.pdf").exists()
+        assert (env.company_dir / "AI_Engineer" / "Jane_Doe_Acme_GmbH_CV.pdf").exists()
         assert not env.pending.exists()
         assert tuple(_decision(env)) == ("approved", "approved")
+        with db.get_conn(env.db_path) as conn:
+            assert db.get_application(conn, env.app_id)["folder_path"] == "germany/Acme_GmbH/AI_Engineer"
 
     def test_double_approve_keeps_company_folder(self, env):
         api._process_decision(env.app_id, "approved", "m1")
         api._process_decision(env.app_id, "approved", "m1")
         assert (env.role_dir / "JD.txt").exists()
-        assert (env.company_dir / "Jane_Doe_Acme_GmbH_CV.pdf").exists()
+        assert {p.name for p in env.company_dir.iterdir()} == {"ML_Engineer", "AI_Engineer"}
 
     def test_reject_after_approve_is_ignored(self, env):
         api._process_decision(env.app_id, "approved", "m1")
@@ -110,6 +113,27 @@ class TestDecisionClaim:
             assert db.record_user_decision(conn, env.app_id, "approved") is True
             assert db.record_user_decision(conn, env.app_id, "rejected") is False
         assert _decision(env)["user_decision"] == "approved"
+
+
+class TestFinalDir:
+    @pytest.mark.parametrize("title, expected", [
+        ("AI Engineer (m/f/d) - Berlin", "AI_Engineer_Berlin"),
+        ("ML Engineer [all genders]", "ML_Engineer"),
+        ("../../etc", "etc"),
+        ("", "Unknown_Role"),
+    ])
+    def test_role_folder_name(self, title, expected):
+        assert role_folder_name(title) == expected
+
+    def test_never_reuses_a_folder_with_files(self, tmp_path):
+        names = []
+        for _ in range(3):
+            dest = final_dir(tmp_path, "DE", "Acme", "AI Engineer")
+            dest.mkdir(parents=True)
+            (dest / "JD.txt").write_text("x")
+            names.append(dest.name)
+        dated = f"AI_Engineer_{date.today():%Y-%m}"
+        assert names == ["AI_Engineer", dated, f"{dated}_2"]
 
 
 class TestCleanupPendingGuard:

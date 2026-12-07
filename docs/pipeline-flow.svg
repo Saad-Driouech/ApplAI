@@ -74,7 +74,7 @@
   <!-- Approve branch -->
   <line x1="340" y1="548" x2="180" y2="578" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arrowGreen)"/>
   <rect x="80" y="562" width="180" height="30" rx="6" fill="#22c55e"/>
-  <text x="170" y="582" text-anchor="middle" fill="white" font-size="11" font-weight="600">Promote to {country}/{company}/</text>
+  <text x="170" y="582" text-anchor="middle" fill="white" font-size="11" font-weight="600">Promote to {country}/{company}/{role}/</text>
 
   <!-- Reject branch -->
   <line x1="440" y1="548" x2="600" y2="578" stroke="#ef4444" stroke-width="1.5" marker-end="url(#arrowRed)"/>

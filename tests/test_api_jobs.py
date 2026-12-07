@@ -145,7 +145,7 @@ class TestGenerate:
         row = _row(cfg, body["job_id"])
         assert (row["source"], row["status"], row["score"]) == ("mcp", "ready", 7.5)
         assert body["status"] == "ready" and body["score"] == 7.5
-        assert body["approved_dir"] == "germany/Acme"
+        assert body["approved_dir"] == "germany/Acme/AI_Engineer"
         pending = cfg.paths.working_dir / ".pending" / body["application_id"]
         assert body["cv_path"] == str(pending / "cv.pdf")
         assert (pending / "cv.pdf").read_text() == "Strong LLM match"  # score reasoning feeds tailoring

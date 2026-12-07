@@ -27,7 +27,7 @@ Two ways to run it:
 - **LLM-powered scoring** — Gemini 2.5 Flash (free tier) or Groq as Tier 1 scorer; configurable threshold (default 6.0/10)
 - **AI keyword pre-filter** — Jobs without AI/ML keywords in title or description are auto-skipped before LLM scoring, saving API quota
 - **Document generation** — Anthropic API tailors a LaTeX CV and a LaTeX cover letter, both compiled to PDF
-- **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, promoted to `{country}/{company}/` on approve, deleted on reject
+- **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, promoted to `{country}/{company}/{role}/` on approve, deleted on reject
 - **Discord review gate** — Approve/Reject buttons on each application bundle (two PDFs + job link); decisions sync to Notion and database
 - **Notion dashboard** — Tracks every application with status, score, country, and document links
 - **Security-first design** — 5-stage JD sanitizer, LaTeX safety checks, Ed25519 Discord signature verification, parameterized SQL
@@ -36,7 +36,7 @@ Two ways to run it:
 - **Feedback loop** — Learns from your approve/reject decisions: extracts title/country/role preferences and injects them into future scoring prompts
 - **Skipped jobs digest** — Periodic Discord digest of recently skipped jobs with Rescue buttons to recover false negatives
 - **Keyword filter suggestions** — Analyzes rescued jobs to suggest new keywords for the AI pre-filter
-- **Country-based output** — Documents saved in `{country}/{company}/` matching your existing job applications folder structure
+- **Country-based output** — Documents saved in `{country}/{company}/{role}/` matching your existing job applications folder structure
 - **Dual LLM provider support** — Anthropic (production) or Groq (testing) for document generation, selectable via env var
 
 ## Tech Stack

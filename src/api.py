@@ -502,8 +502,8 @@ def _approved_dir(cfg, job: dict) -> str:
     """Where approving the bundle files it, relative to the working directory (same rule as promote_to_final)."""
     from src.utils.file_manager import final_dir
 
-    folder = final_dir(cfg.paths.working_dir, job["country"] or "", job["company"] or "")
-    return str(folder.relative_to(cfg.paths.working_dir))
+    folder = final_dir(cfg.paths.working_dir, job["country"] or "", job["company"] or "", job["title"] or "")
+    return folder.relative_to(cfg.paths.working_dir).as_posix()
 
 
 # ── Claude-authored flow: Claude scores and writes, ApplAI stores and renders ──
@@ -1254,12 +1254,13 @@ def _process_decision(app_id: str, decision: str, msg_id: str) -> None:
                 working_dir=cfg.paths.working_dir,
                 country=app.get("country") or "",
                 company=app.get("company") or "",
+                title=app.get("title") or "",
                 candidate_name=os.environ.get("CANDIDATE_NAME", "Candidate"),
             )
             with db.get_conn(cfg.paths.db_path) as conn:
                 conn.execute(
-                    "UPDATE applications SET cv_path = ?, cover_letter_path = ? WHERE id = ?",
-                    (paths["cv_path"], paths["cover_letter_path"], app_id),
+                    "UPDATE applications SET cv_path = ?, cover_letter_path = ?, folder_path = ? WHERE id = ?",
+                    (paths["cv_path"], paths["cover_letter_path"], paths["folder_path"], app_id),
                 )
                 db.update_status(conn, app["job_id"], "approved")
         else:
