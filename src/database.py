@@ -858,7 +858,8 @@ def set_priority(conn: sqlite3.Connection, application_id: str, priority: Option
 _APPLICATION_COLUMNS = (
     "a.id AS application_id, a.job_id, j.company, j.title, j.city, j.country, j.source, j.source_url, "
     "j.status AS pipeline_status, j.score, a.app_status, a.applied_at, a.applied_at_estimated, "
-    "a.status_changed_at, a.priority, a.folder_path, a.user_decision, a.decision_at, a.generated_at, a.cv_path"
+    "a.status_changed_at, a.priority, a.folder_path, a.user_decision, a.decision_at, a.generated_at, a.cv_path, "
+    "a.cover_letter_path"
 )
 # Most recent activity on an application, for sorting and 'since' filters
 _LAST_ACTIVITY = "COALESCE(a.status_changed_at, a.applied_at, a.decision_at, a.generated_at)"
@@ -905,6 +906,34 @@ def list_applications(
         LIMIT ?
     """  # nosec B608
     return conn.execute(sql, (*params, limit)).fetchall()
+
+
+def list_waiting_applications(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Applications neither sent nor dismissed, best score first, then newest."""
+    # Interpolates module constants only
+    sql = f"""
+        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        WHERE a.app_status IS NULL AND a.user_decision IS NULL
+        ORDER BY j.score DESC, a.generated_at DESC
+    """  # nosec B608
+    return conn.execute(sql).fetchall()
+
+
+def list_recent_status_changes(conn: sqlite3.Connection, days: int = 7, limit: int = 20) -> list[sqlite3.Row]:
+    """Status changes recorded in the last days, newest first, without imported and automatic ones."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return conn.execute(
+        """
+        SELECT e.application_id, j.company, j.title, e.status, e.changed_at, e.note
+        FROM application_events e
+        JOIN applications a ON a.id = e.application_id
+        JOIN jobs j ON j.id = a.job_id
+        WHERE e.origin = 'user' AND e.created_at >= ?
+        ORDER BY e.id DESC LIMIT ?
+        """,
+        (cutoff, limit),
+    ).fetchall()
 
 
 def get_application(conn: sqlite3.Connection, application_id: str) -> Optional[sqlite3.Row]:

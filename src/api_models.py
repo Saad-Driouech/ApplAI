@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -386,6 +386,14 @@ class StatusRequest(BaseModel):
     @classmethod
     def _check_date(cls, v: Optional[str]) -> Optional[str]:
         return _iso_or_none(v)
+
+
+class LoginRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=500, description="The API key")
+
+
+class DecisionRequest(BaseModel):
+    decision: Literal["rejected", "gone"] = Field(description="rejected: not for me; gone: the posting closed")
 
 
 class ApplicationEvent(BaseModel):

@@ -41,15 +41,24 @@ Applications (application status next to the pipeline status, with dated history
   GET  /applications/unregistered-folders — recent folders that no application points to
   GET  /applications/{id}                 — one application with its history
 
+Dashboard:
+  GET  /                                  — the page
+  POST /login                             — exchange the API key for a login cookie
+  GET  /dashboard                         — waiting applications, interviews, recent changes and counts
+  POST /applications/{id}/decision        — dismiss an application that was not sent
+  GET  /applications/{id}/documents/{cv|cover_letter} — its PDF
+
 Without LLM keys, /score, /generate, /jobs/score and /jobs/generate return 503.
-All routes except /health and /discord/interactions (Ed25519-verified)
-require the X-API-Key header.
+All routes except /, /login, /health and /discord/interactions (Ed25519-verified)
+require the X-API-Key header or the login cookie.
 """
 from __future__ import annotations
 
 import binascii
 import hashlib
+import hmac
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -57,10 +66,10 @@ import time
 from pathlib import Path
 from datetime import datetime
 from threading import Lock
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
 
 import src.drafts as drafts
 import src.logger as logger_module
@@ -79,6 +88,7 @@ from src.api_models import (
     ApplicationSummary,
     ApplicationWithHistory,
     BoardCandidate,
+    DecisionRequest,
     DetectRequest,
     DetectResponse,
     DraftRequest,
@@ -97,6 +107,7 @@ from src.api_models import (
     JobsToScoreResponse,
     JobSummary,
     JobToScore,
+    LoginRequest,
     PrefilterResponse,
     RegisterRequest,
     RegisterResponse,
@@ -173,22 +184,69 @@ def _get_cfg():
     return _cfg
 
 
-def require_api_key(x_api_key: str | None = Header(None)) -> None:
+_SESSION_COOKIE = "applai_session"
+_SESSION_SECONDS = 365 * 24 * 3600
+
+
+def _same(given: str | None, expected: str) -> bool:
+    return bool(given) and secrets.compare_digest(given.encode(), expected.encode())
+
+
+def _session_value(api_key: str) -> str:
+    """Cookie value that proves a login without containing the key; changing the key ends all sessions."""
+    return hmac.new(api_key.encode(), b"applai-dashboard-session", hashlib.sha256).hexdigest()
+
+
+def _expected_key() -> str:
     expected = _get_cfg().api_key
     if not expected:
         raise HTTPException(status_code=503, detail="APPLAI_API_KEY is not configured")
-    if not x_api_key or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
+    return expected
+
+
+def require_api_key(
+    x_api_key: str | None = Header(None),
+    session: str | None = Cookie(None, alias=_SESSION_COOKIE),
+) -> None:
+    """The X-API-Key header, or the dashboard's login cookie."""
+    expected = _expected_key()
+    if not (_same(x_api_key, expected) or _same(session, _session_value(expected))):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 _auth = [Depends(require_api_key)]
 
 
+# ── Dashboard ─────────────────────────────────────────────────────────────
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def dashboard():
+def dashboard_page():
     """Serve the web dashboard."""
     html_path = Path(__file__).parent / "static" / "index.html"
     return html_path.read_text(encoding="utf-8")
+
+
+@app.post("/login", status_code=204)
+def login(req: LoginRequest, response: Response, x_forwarded_proto: str | None = Header(None)):
+    """Exchange the API key for a login cookie, so the browser does not store the key."""
+    expected = _expected_key()
+    if not _same(req.key, expected):
+        raise HTTPException(status_code=401, detail="Wrong API key")
+    response.set_cookie(_SESSION_COOKIE, _session_value(expected), max_age=_SESSION_SECONDS,
+                        httponly=True, samesite="strict", secure=x_forwarded_proto == "https")
+
+
+@app.get("/dashboard", dependencies=_auth)
+def dashboard():
+    """What the dashboard's first page shows, apart from the list of all applications."""
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        waiting = [dict(r) for r in db.list_waiting_applications(conn)]
+        active = [dict(r) for status in ("offer", "interviewing")
+                  for r in db.list_applications(conn, app_status=status)]
+        changes = [dict(r) for r in db.list_recent_status_changes(conn)]
+        counts = db.count_by_application_status(conn)
+    return {"counts": counts, "waiting": waiting, "active": active, "recent_changes": changes}
 
 
 @app.get("/health")
@@ -1001,6 +1059,34 @@ def get_application(application_id: str):
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
         return _application(conn, application_id)
+
+
+@app.post("/applications/{application_id}/decision", status_code=204, dependencies=_auth)
+def dismiss_application(application_id: str, req: DecisionRequest):
+    """Close an application that was not sent and delete its generated documents."""
+    try:
+        decisions.dismiss(_get_cfg(), application_id, req.decision)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except decisions.DecisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.get("/applications/{application_id}/documents/{kind}", dependencies=_auth, response_class=FileResponse)
+def application_document(application_id: str, kind: Literal["cv", "cover_letter"]):
+    """The application's PDF, named for uploading."""
+    from src.utils.file_manager import final_filenames
+
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        row = db.get_application(conn, application_id)
+    path = Path((row and row[f"{kind}_path"]) or "").resolve()
+    if path.suffix != ".pdf" or not path.is_relative_to(cfg.paths.working_dir.resolve()) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Document not found")
+    names = final_filenames(os.environ.get("CANDIDATE_NAME", "Candidate"), row["company"])
+    return FileResponse(path, media_type="application/pdf", content_disposition_type="inline",
+                        filename=names["cv_pdf" if kind == "cv" else "cl_pdf"],
+                        headers={"Cache-Control": "no-store"})
 
 
 # ── Company watchlist ─────────────────────────────────────────────────────
