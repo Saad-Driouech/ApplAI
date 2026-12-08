@@ -281,11 +281,14 @@ class RegisterResult(_ApiModel):
     job_created: bool = Field(description="False when an existing job with the same company+title was reused")
     application_created: bool = Field(description="False when an existing application was updated")
     status_changed: bool
+    filing_error: Optional[str] = Field(None, description="Why its generated documents were not filed; tell the user")
 
 
 class StatusResult(_ApiModel):
     application: ApplicationWithHistory
     changed: bool = Field(description="False when it already had that status")
+    filing_error: Optional[str] = Field(None, description="Why its generated documents were not filed; tell the user")
+
 
 # ── Tool outputs ──────────────────────────────────────────────────────────
 

@@ -412,7 +412,8 @@ class ApplicationSummary(BaseModel):
     status_changed_at: Optional[str] = None
     priority: Optional[str] = None
     folder_path: Optional[str] = Field(None, description="Documents folder relative to job_applications/")
-    user_decision: Optional[str] = Field(None, description="Discord review decision of a pipeline application")
+    user_decision: Optional[str] = Field(None, description="approved (sent), rejected (not for me) or gone "
+                                                           "(posting closed); null while it waits")
     decision_at: Optional[str] = None
     generated_at: Optional[str] = None
     last_activity: Optional[str] = None
@@ -443,11 +444,13 @@ class RegisterResponse(BaseModel):
     job_created: bool = Field(description="False when an existing job with the same company+title was reused")
     application_created: bool = Field(description="False when the job's existing application was updated")
     status_changed: bool
+    filing_error: Optional[str] = Field(None, description="Why its generated documents were not filed")
 
 
 class StatusResponse(BaseModel):
     application: ApplicationWithHistory
     changed: bool = Field(description="False when it already had that status")
+    filing_error: Optional[str] = Field(None, description="Why its generated documents were not filed")
 
 
 class UnregisteredFolder(BaseModel):

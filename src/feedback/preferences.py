@@ -46,7 +46,7 @@ def build_preference_context(db_path: Path, since: str = "") -> str:
             SELECT j.title, j.company, j.country, j.score, a.user_decision
             FROM applications a
             JOIN jobs j ON a.job_id = j.id
-            WHERE a.user_decision IS NOT NULL AND j.score IS NOT NULL AND j.source != ?
+            WHERE a.user_decision IN ('approved', 'rejected') AND j.score IS NOT NULL AND j.source != ?
               AND COALESCE(a.decision_at, '') >= ?
         """, (db.MANUAL_SOURCE, since)).fetchall()
 
@@ -57,7 +57,7 @@ def build_preference_context(db_path: Path, since: str = "") -> str:
             JOIN jobs j ON fe.job_id = j.id
             WHERE fe.event_type = 'rescue' AND fe.created_at >= ?
               AND fe.job_id NOT IN (
-                  SELECT job_id FROM applications WHERE user_decision IS NOT NULL
+                  SELECT job_id FROM applications WHERE user_decision IN ('approved', 'rejected')
               )
         """, (since,)).fetchall()
 

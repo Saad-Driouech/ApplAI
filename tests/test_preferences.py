@@ -179,6 +179,19 @@ class TestSuggestKeywordAdditions:
         assert "quantitative" in suggestions or "researcher" in suggestions
 
 
+def test_closed_postings_teach_nothing():
+    db_path = _db()
+    for i in range(5):
+        _approve(db_path, _make_job(db_path, f"Robotics Engineer {i}", ext_id=f"r{i}"))
+    for i in range(2):
+        job_id = _make_job(db_path, f"Compiler Engineer {i}", ext_id=f"c{i}")
+        with get_conn(db_path) as conn:
+            create_application(conn, {"id": f"gone{i}", "job_id": job_id, "cv_path": None, "cover_letter_path": None})
+            record_user_decision(conn, f"gone{i}", "gone")
+    context = build_preference_context(db_path)
+    assert "learned from 5 past decisions" in context and "Compiler" not in context
+
+
 class TestRescueDoubleCounting:
     def test_rescued_then_rejected_counts_once_as_rejection(self):
         db_path = _db()

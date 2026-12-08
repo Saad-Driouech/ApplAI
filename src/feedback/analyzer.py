@@ -78,7 +78,7 @@ def analyze(db_path: Path, current_threshold: float = 6.0) -> FeedbackReport:
             SELECT j.score, a.user_decision
             FROM applications a
             JOIN jobs j ON a.job_id = j.id
-            WHERE a.user_decision IS NOT NULL AND j.score IS NOT NULL AND j.source != ?
+            WHERE a.user_decision IN ('approved', 'rejected') AND j.score IS NOT NULL AND j.source != ?
         """, (db.MANUAL_SOURCE,)).fetchall()
 
     total = len(rows)

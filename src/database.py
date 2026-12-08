@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS applications (
     cover_letter_path TEXT,                    -- absolute path to generated .docx
     generated_at    TEXT,                      -- ISO-8601
     discord_msg_id TEXT,                       -- Discord message ID for the review gate
-    user_decision   TEXT,                      -- NULL | "approved" | "rejected"
+    user_decision   TEXT,                      -- NULL | "approved" | "rejected" | "gone" (posting closed)
     decision_at     TEXT,
     notion_page_id  TEXT,
     notes           TEXT
@@ -638,6 +638,11 @@ def expire_stale_jobs(conn: sqlite3.Connection, max_age_days: int) -> int:
     return cursor.rowcount
 
 
+def expire_job(conn: sqlite3.Connection, job_id: str) -> None:
+    """Skip one job whose posting has closed."""
+    conn.execute("UPDATE jobs SET status = 'skipped', skip_reason = 'expired' WHERE id = ?", (job_id,))
+
+
 def job_exists(conn: sqlite3.Connection, source: str, external_id: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM jobs WHERE source = ? AND external_id = ?",
@@ -663,7 +668,7 @@ def create_application(conn: sqlite3.Connection, app: dict[str, Any]) -> None:
 def record_user_decision(
     conn: sqlite3.Connection,
     app_id: str,
-    decision: str,          # "approved" | "rejected"
+    decision: str,          # "approved" | "rejected" | "gone"
     notion_page_id: Optional[str] = None,
 ) -> bool:
     """Atomically record a decision if none exists. Returns True only for the first caller."""

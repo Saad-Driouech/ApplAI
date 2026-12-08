@@ -22,8 +22,8 @@ below. Everything else goes in the report. If I ask for a trial run, only report
 3. **Record.** Work from the oldest mail to the newest. Before recording anything, call `check_duplicate` with the
    company and role (or `get_application` if the mail names no role) to see my applications there.
    - **Confirmation:** skip it if I applied for a similar role there within 3 days of the mail. Otherwise call
-     `register_application` with `applied_at` set to the mail's date; if it is a repeat application, pass the
-     `job_id` of the earlier one. Company, role and country must be clear from the mail; if not, report it. Also
+     `register_application` with `applied_at` set to the mail's date. If an application there that is not sent yet fits
+     the role, pass its `job_id`; if it is a repeat application, pass the `job_id` of the earlier one. Company, role and country must be clear from the mail; if not, report it. Also
      report it if the result has `status_changed` false: the earlier application is still open.
      If another application there has the same date but a different role, report it instead of registering.
    - **Rejection:** call `update_application_status` with `rejected` and `changed_at` set to the mail's date, but only

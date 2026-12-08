@@ -50,7 +50,6 @@ from __future__ import annotations
 import binascii
 import hashlib
 import json
-import os
 import re
 import secrets
 import subprocess
@@ -65,6 +64,7 @@ from fastapi.responses import HTMLResponse
 
 import src.drafts as drafts
 import src.logger as logger_module
+from src.applications import decisions
 from src.config import get as get_config
 import src.database as db
 from src.logger import audit, get_logger
@@ -890,18 +890,24 @@ def register_application(req: RegisterRequest):
                     conn, app_id, req.status,
                     changed_at=applied_at if req.status == "applied" else now, note=req.note,
                 )
-            application = _application(conn, app_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     audit("application_registered", app_id=app_id, job_id=result["job_id"], status=req.status,
           job_created=result["job_created"], application_created=result["application_created"])
+    filing_error = decisions.file_sent(cfg, app_id)
+    with db.get_conn(cfg.paths.db_path) as conn:
+        application = _application(conn, app_id)
     return RegisterResponse(application=application, job_created=result["job_created"],
-                            application_created=result["application_created"], status_changed=changed)
+                            application_created=result["application_created"], status_changed=changed,
+                            filing_error=filing_error)
 
 
 @app.post("/applications/{application_id}/status", dependencies=_auth, response_model=StatusResponse)
 def update_application_status(application_id: str, req: StatusRequest):
-    """Record a status change (and optionally the priority); the same status again is a no-op."""
+    """
+    Record a status change (and optionally the priority) and file the application's generated documents.
+    The same status again only retries the filing.
+    """
     cfg = _get_cfg()
     try:
         with db.get_conn(cfg.paths.db_path) as conn:
@@ -910,11 +916,13 @@ def update_application_status(application_id: str, req: StatusRequest):
             )
             if req.priority:
                 db.set_priority(conn, application_id, req.priority)
-            application = _application(conn, application_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     audit("application_status", app_id=application_id, status=req.status, changed=changed)
-    return StatusResponse(application=application, changed=changed)
+    filing_error = decisions.file_sent(cfg, application_id)
+    with db.get_conn(cfg.paths.db_path) as conn:
+        application = _application(conn, application_id)
+    return StatusResponse(application=application, changed=changed, filing_error=filing_error)
 
 
 @app.get("/applications", dependencies=_auth, response_model=ApplicationListResponse)
@@ -945,7 +953,7 @@ def similar_applications(
     company: str = Query(..., min_length=1, max_length=150),
     title: Optional[str] = Query(None, min_length=1, max_length=200),
 ):
-    """Applications to the same company (fuzzy), best role match first; bundles rejected in review are left out."""
+    """Applications to the same company (fuzzy), best role match first; dismissed ones are left out."""
     from src.applications.folders import similarity
 
     cfg = _get_cfg()
@@ -954,7 +962,8 @@ def similar_applications(
     matches = []
     for row in rows:
         company_similarity = similarity(company, row["company"])
-        if company_similarity < _SAME_COMPANY or (row["app_status"] is None and row["user_decision"] == "rejected"):
+        dismissed = row["app_status"] is None and row["user_decision"] in ("rejected", "gone")
+        if company_similarity < _SAME_COMPANY or dismissed:
             continue
         matches.append(ApplicationMatch(application=ApplicationSummary(**dict(row)),
                                         company_similarity=company_similarity,
@@ -1271,47 +1280,12 @@ def _process_decision(app_id: str, decision: str, msg_id: str) -> None:
 
     app = dict(row)
 
-    # Atomically claim the decision — the conditional UPDATE lets only one click win
-    with db.get_conn(cfg.paths.db_path) as conn:
-        claimed = db.record_user_decision(conn, app_id=app_id, decision=decision)
-        existing = conn.execute(
-            "SELECT user_decision FROM applications WHERE id = ?", (app_id,)
-        ).fetchone()["user_decision"]
-
-    if not claimed:
+    if not decisions.apply_decision(cfg, app_id, decision):
+        with db.get_conn(cfg.paths.db_path) as conn:
+            existing = db.get_application(conn, app_id)["user_decision"]
         log.info("App %s already decided (%s); ignoring repeated click", app_id, existing)
         _update_discord_decision(cfg, msg_id, existing, app.get("title", ""))
         return
-
-    # Documents always live in .pending/<app_id> until a decision is applied
-    from src.utils.file_manager import cleanup_pending, pending_dir, promote_to_final
-
-    pending = pending_dir(cfg.paths.working_dir, app_id)
-    try:
-        if decision == "approved":
-            paths = promote_to_final(
-                pending=pending,
-                working_dir=cfg.paths.working_dir,
-                country=app.get("country") or "",
-                company=app.get("company") or "",
-                title=app.get("title") or "",
-                candidate_name=os.environ.get("CANDIDATE_NAME", "Candidate"),
-            )
-            with db.get_conn(cfg.paths.db_path) as conn:
-                conn.execute(
-                    "UPDATE applications SET cv_path = ?, cover_letter_path = ?, folder_path = ? WHERE id = ?",
-                    (paths["cv_path"], paths["cover_letter_path"], paths["folder_path"], app_id),
-                )
-                db.update_status(conn, app["job_id"], "approved")
-        else:
-            cleanup_pending(pending)
-            with db.get_conn(cfg.paths.db_path) as conn:
-                db.update_status(conn, app["job_id"], "rejected")
-    except Exception:
-        log.error("Applying decision failed for app %s; releasing claim", app_id, exc_info=True)
-        with db.get_conn(cfg.paths.db_path) as conn:
-            db.release_user_decision(conn, app_id)
-        raise
 
     # Notion is a secondary record — its failure must not leave Discord buttons live
     if app.get("notion_page_id"):
@@ -1325,9 +1299,6 @@ def _process_decision(app_id: str, decision: str, msg_id: str) -> None:
             log.error("Notion update failed for app %s", app_id, exc_info=True)
 
     _update_discord_decision(cfg, msg_id, decision, app.get("title", ""))
-
-    audit("decision_recorded", app_id=app_id, decision=decision)
-    log.info("Decision recorded: app=%s decision=%s", app_id, decision)
 
 
 def _update_discord_decision(cfg, msg_id: str, decision: str, job_title: str) -> None:
