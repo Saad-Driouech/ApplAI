@@ -224,6 +224,8 @@ class GenerationContext(BaseModel):
     cv_rules: str
     cover_letter_rules: str
     profile: str
+    current_cv_tex: Optional[str] = Field(None, description="LaTeX of the CV that waits for a decision, to revise")
+    current_cover_letter_tex: Optional[str] = Field(None, description="LaTeX of its cover letter")
 
 
 class DraftRequest(BaseModel):
@@ -237,6 +239,8 @@ class DraftRequest(BaseModel):
         None, max_length=50, pattern=CV_TEMPLATE_NAME,
         description="Template name from APPLAI_CV_TEMPLATES; default APPLAI_CV_TEMPLATE",
     )
+    revise: bool = Field(False, description="Replace the documents of the job's application that waits for a "
+                                            "decision; only when the user asked for it")
 
     @model_validator(mode="after")
     def _job_id_xor_job(self) -> "DraftRequest":
@@ -260,6 +264,7 @@ class DraftResponse(BaseModel):
     cover_letter_pages: Optional[int] = None
     warnings: list[str] = Field(default_factory=list)
     committed: bool = False
+    is_revision: bool = Field(False, description="Committing replaces the documents of the waiting application")
 
 
 # ── Company watchlist: public ATS job boards polled by the scrape phase ──

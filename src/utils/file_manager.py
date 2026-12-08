@@ -117,6 +117,25 @@ def promote_to_final(
     }
 
 
+# Prefix of the documents a revision replaced, kept until the next revision or the decision
+PREVIOUS = "previous_"
+
+
+def replace_documents(draft: Path, pending: Path) -> None:
+    """Replace a waiting application's documents with a draft's, keeping the replaced ones as previous_*."""
+    for folder in (draft, pending):
+        _require_pending_dir(folder)
+    pending.mkdir(exist_ok=True)
+    names = ("cv.tex", "cv.pdf", "cover_letter.tex", "cover_letter.pdf")
+    for name in names:
+        if (pending / name).exists():
+            shutil.copy2(pending / name, pending / f"{PREVIOUS}{name}")
+    for name in names:
+        if (draft / name).exists():
+            shutil.copy2(draft / name, pending / name)
+    cleanup_pending(draft)
+
+
 def _require_pending_dir(pending: Path) -> None:
     """Refuse to operate on anything that is not a `.pending/<app_id>` folder."""
     if pending.parent.name != ".pending" or pending.is_symlink():

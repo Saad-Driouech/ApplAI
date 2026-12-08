@@ -158,6 +158,7 @@ from src.pipeline import (
 )
 from src.scrapers import ats
 from src.scrapers.single_url import JobFetchError, _download, fetch_job_posting, linkedin_job_id
+from src.utils.file_manager import PREVIOUS, final_dir, final_filenames, pending_dir, replace_documents
 from src.utils.jd_sanitizer import sanitize_jd
 from src.utils.locks import PhaseBusy, phase_lock
 from src.utils.sanitize import normalize_content, sanitize_job, sanitize_url
@@ -242,6 +243,9 @@ def dashboard():
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
         waiting = [dict(r) for r in db.list_waiting_applications(conn)]
+    for app in waiting:
+        app["revised"] = (pending_dir(cfg.paths.working_dir, app["application_id"]) / f"{PREVIOUS}cv.pdf").is_file()
+    with db.get_conn(cfg.paths.db_path) as conn:
         active = [dict(r) for status in ("offer", "interviewing")
                   for r in db.list_applications(conn, app_status=status)]
         changes = [dict(r) for r in db.list_recent_status_changes(conn)]
@@ -562,8 +566,6 @@ def generate_job(req: GenerateRequest):
 
 def _approved_dir(cfg, job: dict) -> str:
     """Where the documents go once applied, relative to the working directory (same rule as promote_to_final)."""
-    from src.utils.file_manager import final_dir
-
     folder = final_dir(cfg.paths.working_dir, job["country"] or "", job["company"] or "", job["title"] or "")
     return folder.relative_to(cfg.paths.working_dir).as_posix()
 
@@ -681,16 +683,21 @@ def generation_context(
     job_id: Optional[str] = Query(None, max_length=64),
     cv_template: Optional[str] = Query(None, max_length=50, pattern=CV_TEMPLATE_NAME),
 ):
-    """What Claude needs to write the documents: the CV template, the writing rules and the profile."""
+    """
+    What Claude needs to write the documents: the CV template, the writing rules and the profile, plus the
+    current documents when the job's application still waits for a decision.
+    """
     cfg = _get_cfg()
     template_path = _cv_template_path(cv_template)
     if not template_path.is_file():
         raise HTTPException(status_code=503, detail="CV template is not configured")
-    job = None
+    job, current = None, {}
     if job_id:
         job = _job_detail(cfg, job_id)
         job.description = _clean_description(job.description)
+        current = _current_documents(cfg, job_id)
     return GenerationContext(
+        **current,
         job=job,
         cv_template=cv_template or "default",
         cv_max_pages=CVGenerator(template_path, cfg.paths.working_dir).template_pages() or 1,
@@ -699,6 +706,20 @@ def generation_context(
         cover_letter_rules=CL_RULES,
         profile=load_cv_summary(cfg),
     )
+
+
+def _waiting_application(cfg, job_id: str):
+    with db.get_conn(cfg.paths.db_path) as conn:
+        return db.get_waiting_application(conn, job_id)
+
+
+def _current_documents(cfg, job_id: str) -> dict[str, str]:
+    waiting = _waiting_application(cfg, job_id)
+    if waiting is None:
+        return {}
+    folder = pending_dir(cfg.paths.working_dir, waiting["id"])
+    return {f"current_{name}_tex": (folder / f"{name}.tex").read_text(encoding="utf-8")
+            for name in ("cv", "cover_letter") if (folder / f"{name}.tex").is_file()}
 
 
 def _draft_response(record: dict) -> DraftResponse:
@@ -726,6 +747,7 @@ def _draft_response(record: dict) -> DraftResponse:
         cover_letter_pages=record["cover_letter_pages"],
         warnings=warnings,
         committed=bool(record["committed_at"]),
+        is_revision=bool(record.get("revises")),
     )
 
 
@@ -740,13 +762,23 @@ def _load_draft(cfg, draft_id: str) -> dict:
 def create_draft(req: DraftRequest):
     """
     Render Claude's CV LaTeX and cover letter body into .pending/<draft_id>/ and report page counts.
-    The database is not touched until the draft is committed.
+    The database is not touched until the draft is committed. With revise=true, the draft replaces the
+    documents of the job's application that still waits for a decision.
     """
     cfg = _get_cfg()
     generators = build_generators(cfg, _cv_template_path(req.cv_template))
     if generators is None:
         raise HTTPException(status_code=503, detail="CV or cover letter template is not configured")
-    if req.job_id:
+    waiting = _waiting_application(cfg, req.job_id) if req.job_id else None
+    if req.revise and not waiting:
+        raise HTTPException(status_code=409, detail="This job has no application waiting for a decision to revise")
+    if waiting and not req.revise:
+        # A revision must be asked for explicitly, so a wrong job_id can't overwrite documents
+        raise HTTPException(status_code=409, detail="This job's application waits for a decision; its documents "
+                                                    "are only replaced with revise=true, when the user asked for it")
+    if waiting:
+        job, new_job = _job_detail(cfg, req.job_id).model_dump(), None
+    elif req.job_id:
         job, new_job = _check_existing(cfg, req.job_id), None
     else:
         job = new_job = _resolve_new(cfg, req.job)
@@ -756,6 +788,7 @@ def create_draft(req: DraftRequest):
     cleanup_stale_bundles(cfg)
     meta = {
         "job_id": req.job_id,
+        "revises": waiting["id"] if waiting else None,
         "new_job": new_job,
         "job": {k: job.get(k) for k in ("title", "company", "country", "city", "score", "score_reasoning")},
         "score": req.score.model_dump() if req.score else None,
@@ -774,11 +807,32 @@ def get_draft(draft_id: str):
     return _draft_response(_load_draft(_get_cfg(), draft_id))
 
 
+def _commit_revision(cfg, record: dict) -> GenerateResponse:
+    """Replace the waiting application's documents with the draft's; it keeps its id and status."""
+    draft_id, app_id = record["draft_id"], record["revises"]
+    waiting = _waiting_application(cfg, record["job_id"])
+    if waiting is None or waiting["id"] != app_id:
+        raise HTTPException(status_code=409, detail="The application was decided in the meantime; its documents stay")
+    replace_documents(pending_dir(cfg.paths.working_dir, draft_id), pending_dir(cfg.paths.working_dir, app_id))
+    with db.get_conn(cfg.paths.db_path) as conn:
+        conn.execute("UPDATE applications SET generated_at = ? WHERE id = ?", (db._now(), app_id))
+    audit("documents_revised", app_id=app_id, draft_id=draft_id)
+    return GenerateResponse(
+        job_id=record["job_id"],
+        application_id=app_id,
+        status=waiting["status"],
+        score=record["job"]["score"],
+        cv_path=waiting["cv_path"],
+        cover_letter_path=waiting["cover_letter_path"],
+        approved_dir=_approved_dir(cfg, record["job"]),
+    )
+
+
 @app.post("/drafts/{draft_id}/commit", dependencies=_auth, response_model=GenerateResponse)
 def commit_draft(draft_id: str):
     """
     Create or queue the draft's job and register the draft as a 'ready' application. It shows in the
-    dashboard at once; the next deliver run announces it on Discord.
+    dashboard at once; the next deliver run announces it on Discord. A revision only replaces the documents.
     """
     cfg = _get_cfg()
     record = _load_draft(cfg, draft_id)
@@ -786,6 +840,8 @@ def commit_draft(draft_id: str):
         with phase_lock(cfg.paths.db_path.parent, "generate"):
             if record["committed_at"]:
                 raise HTTPException(status_code=409, detail=f"Draft {draft_id} was already committed")
+            if record.get("revises"):
+                return _commit_revision(cfg, record)
             claude_score = _claude_score(ScoreRecord(**record["score"])) if record["score"] else None
             if record["job_id"]:
                 job = _queue_existing(cfg, record["job_id"], claude_score)
@@ -1058,19 +1114,24 @@ def dismiss_application(application_id: str, req: DecisionRequest):
 
 
 @app.get("/applications/{application_id}/documents/{kind}", dependencies=_auth, response_class=FileResponse)
-def application_document(application_id: str, kind: Literal["cv", "cover_letter"]):
-    """The application's PDF, named for uploading."""
-    from src.utils.file_manager import final_filenames
-
+def application_document(
+    application_id: str, kind: Literal["cv", "cover_letter", "previous_cv", "previous_cover_letter"],
+):
+    """The application's PDF, named for uploading; previous_* is the version before the last revision."""
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
         row = db.get_application(conn, application_id)
-    path = Path((row and row[f"{kind}_path"]) or "").resolve()
+    document = kind.removeprefix("previous_")
+    path = Path((row and row[f"{document}_path"]) or "")
+    if kind != document:
+        path = path.with_name(f"{PREVIOUS}{path.name}")
+    path = path.resolve()
     if path.suffix != ".pdf" or not path.is_relative_to(cfg.paths.working_dir.resolve()) or not path.is_file():
         raise HTTPException(status_code=404, detail="Document not found")
-    names = final_filenames(os.environ.get("CANDIDATE_NAME", "Candidate"), row["company"])
+    name = final_filenames(os.environ.get("CANDIDATE_NAME", "Candidate"), row["company"])[
+        "cv_pdf" if document == "cv" else "cl_pdf"]
     return FileResponse(path, media_type="application/pdf", content_disposition_type="inline",
-                        filename=names["cv_pdf" if kind == "cv" else "cl_pdf"],
+                        filename=f"Previous_{name}" if kind != document else name,
                         headers={"Cache-Control": "no-store"})
 
 

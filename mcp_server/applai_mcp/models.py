@@ -161,6 +161,9 @@ class GenerationContext(_ApiModel):
     cv_rules: str = Field(description="Rules for the CV")
     cover_letter_rules: str = Field(description="Rules for the cover letter body")
     profile: str = Field(description="Candidate profile and strategy")
+    current_cv_tex: Optional[str] = Field(None, description="The CV that waits in the dashboard: start from this "
+                                                            "instead of the template when revising")
+    current_cover_letter_tex: Optional[str] = Field(None, description="Its cover letter; send back only the body text")
 
 
 class Draft(_ApiModel):
@@ -178,6 +181,7 @@ class Draft(_ApiModel):
     cover_letter_pages: Optional[int] = None
     warnings: list[str] = Field(default_factory=list, description="Problems to fix before generating")
     committed: bool = Field(False, description="True once generate_application has used this draft")
+    is_revision: bool = Field(False, description="generate_application replaces the waiting application's documents")
 
 
 class GenerateResult(_ApiModel):

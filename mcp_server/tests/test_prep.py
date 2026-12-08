@@ -123,7 +123,8 @@ class TestPrompts:
     async def test_listed_with_arguments(self, make_client):
         async with make_client() as client:
             prompts = {p.name: p for p in (await client.list_prompts()).prompts}
-        assert set(prompts) == {"apply_to_job", "daily_run", "import_job_alerts", "interview_prep", "application_status"}
+        assert set(prompts) == {"apply_to_job", "revise_application", "daily_run", "import_job_alerts", "interview_prep",
+                                "application_status"}
         args = {a.name: a.required for a in prompts["interview_prep"].arguments}
         assert args == {"company": True, "role": False, "when": False}
 

@@ -328,8 +328,19 @@ class TestDraftApplication:
         async with make_client() as client:
             out = await call(client, "draft_application", {"job_id": "j1", "cv_tex": CV_TEX, "cover_letter_body": BODY})
         assert body(fake_api.calls("POST /drafts")[0]) == {
-            "job_id": "j1", "cv_tex": CV_TEX, "cover_letter_body": BODY, "cv_template": None, "score": None}
+            "job_id": "j1", "cv_tex": CV_TEX, "cover_letter_body": BODY, "cv_template": None, "score": None,
+            "revise": False}
         assert out["draft"]["draft_id"] == DRAFT_ID and "generate_application" in out["next_step"]
+
+    async def test_revise_is_passed_only_with_a_job_id(self, make_client, fake_api):
+        fake_api.routes["POST /drafts"] = draft(is_revision=True)
+        async with make_client() as client:
+            await call(client, "draft_application",
+                       {"job_id": "j1", "cv_tex": CV_TEX, "cover_letter_body": BODY, "revise": True})
+            error = await call_error(client, "draft_application",
+                                     {"jd_text": JD, "cv_tex": CV_TEX, "cover_letter_body": BODY, "revise": True})
+        assert body(fake_api.calls("POST /drafts")[0])["revise"] is True
+        assert "revise needs the job_id" in error and len(fake_api.calls("POST /drafts")) == 1
 
     async def test_new_posting_with_score(self, make_client, fake_api):
         fake_api.routes["POST /drafts"] = draft(job_id=None)
@@ -389,6 +400,13 @@ class TestGenerateApplicationTokenFlow:
         assert "dashboard" in first["preview"]["side_effects"][-1]
         assert len(fake_api.calls(COMMIT)) == 1
         assert len(fake_api.calls(f"GET /drafts/{DRAFT_ID}")) == 1  # the preview is not recomputed on confirm
+
+    async def test_revision_preview(self, make_client, fake_api):
+        fake_api.routes[f"GET /drafts/{DRAFT_ID}"] = draft(is_revision=True)
+        async with make_client() as client:
+            preview = (await call(client, "generate_application", {"draft_id": DRAFT_ID}))["preview"]
+        assert preview["action"].startswith("Revise the application")
+        assert len(preview["side_effects"]) == 1 and preview["side_effects"][0].startswith("Replace the current CV")
 
     async def test_new_job_and_warnings_shown_in_preview(self, make_client, fake_api):
         fake_api.routes[f"GET /drafts/{DRAFT_ID}"] = draft(job_id=None, cv_pages=2, warnings=["CV is 2 pages"])

@@ -68,11 +68,15 @@ async def _generate_preview(s: AppState, draft_id: str) -> Preview:
     if draft.committed:
         raise ToolError(f"Draft {draft_id} was already used; write a new draft to generate again")
 
-    effects = ["Create the pipeline job record for this posting (source 'mcp')"] if draft.job_id is None else []
-    effects += [
-        f"Register the draft's PDFs in .pending/{draft_id}/ as an application",
-        "Show it in the dashboard, where you decide on it",
-    ]
+    if draft.is_revision:
+        effects = ["Replace the current CV and cover letter of the application that waits in your dashboard "
+                   "(the replaced ones stay available as the previous version)"]
+    else:
+        effects = ["Create the pipeline job record for this posting (source 'mcp')"] if draft.job_id is None else []
+        effects += [
+            f"Register the draft's PDFs in .pending/{draft_id}/ as an application",
+            "Show it in the dashboard, where you decide on it",
+        ]
     details = {
         "Job": f"{draft.title} at {draft.company} ({draft.country})",
         "Score": f"{draft.score}/10" if draft.score is not None else "unknown",
@@ -84,7 +88,8 @@ async def _generate_preview(s: AppState, draft_id: str) -> Preview:
     existing = await s.api.similar_applications(draft.company, draft.title)
     if existing:
         details["Existing applications"] = "; ".join(describe(m) for m in existing[:3])
-    return Preview(action=f"Generate an application for {draft.title} at {draft.company}",
+    verb = "Revise the" if draft.is_revision else "Generate an"
+    return Preview(action=f"{verb} application for {draft.title} at {draft.company}",
                    side_effects=effects, details=details)
 
 
@@ -126,7 +131,8 @@ def register(server: MCPServer) -> None:
         """
         What you need to write a tailored CV and cover letter: the LaTeX CV template, the CV and cover
         letter rules, and the candidate profile. Pass job_id for a pipeline job (its description is
-        included); for a pasted posting, use the description from get_scoring_context.
+        included); for a pasted posting, use the description from get_scoring_context. If the job's
+        application still waits in the dashboard, its current documents are included for revising.
         """
         context = await state(ctx).api.generation_context(job_id, cv_template)
         return GenerationGuide(**context.model_dump())
@@ -145,17 +151,23 @@ def register(server: MCPServer) -> None:
         city: Optional[str] = None,
         score: Optional[ScoreInput] = None,
         cv_template: Optional[CvTemplate] = None,
+        revise: Annotated[bool, Field(description="Replace the documents of the job's application that waits in "
+                                                  "the dashboard. Only when the user asked you to change them")] = False,
     ) -> DraftResult:
         """
         Compile your tailored CV LaTeX and cover letter body into PDFs as a draft, and report page counts
         and problems to fix. Give an existing job_id, or a new posting as jd_text or url (title, company
         and country are required, either passed or found on the page). Pass score when the job has none
         yet (always for a new posting). Nothing is registered or sent until generate_application.
+        Only when the user asks you to change an application that waits in the dashboard: pass its job_id,
+        both documents and revise=true.
         """
         if sum(bool(v) for v in (jd_text, url, job_id)) != 1:
             raise ToolError("Provide exactly one of jd_text, url or job_id")
+        if revise and not job_id:
+            raise ToolError("revise needs the job_id of the waiting application")
         payload: dict = {"cv_tex": cv_tex, "cover_letter_body": cover_letter_body, "cv_template": cv_template,
-                         "score": score.model_dump() if score else None}
+                         "score": score.model_dump() if score else None, "revise": revise}
         if job_id:
             payload["job_id"] = job_id
         else:

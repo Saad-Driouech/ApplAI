@@ -172,13 +172,15 @@ function links(app, documents) {
   const pdf = `/applications/${encodeURIComponent(app.application_id)}/documents`;
   const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
   return `<div class="links">${url ? link(url, 'Job posting') : ''}${
-    documents ? link(`${pdf}/cv`, 'CV') + link(`${pdf}/cover_letter`, 'Cover letter') : ''}</div>`;
+    documents ? link(`${pdf}/cv`, 'CV') + link(`${pdf}/cover_letter`, 'Cover letter') : ''}</div>${
+    app.revised ? `<p class="soft">Revised. Before the change: ${link(`${pdf}/previous_cv`, 'CV')} · ${
+      link(`${pdf}/previous_cover_letter`, 'cover letter')}</p>` : ''}`;
 }
 
 // ── First page ──
 
 function waitingCard(app) {
-  const posted = age(app.posted_at), written = age(app.generated_at);
+  const posted = age(app.posted_at), written = age(app.generated_at), verb = app.revised ? 'revised' : 'written';
   return `
     <article class="card" data-id="${esc(app.application_id)}">
       <div class="top">
@@ -186,7 +188,7 @@ function waitingCard(app) {
         ${app.score == null ? '' : `<span class="score" title="Score out of 10">${app.score.toFixed(1)}</span>`}
       </div>
       <p>${list(app.company, app.city || app.country)}</p>
-      <p class="soft">${list(posted && `posted ${posted}`, written && `written ${written}`, app.folder_path)}</p>
+      <p class="soft">${list(posted && `posted ${posted}`, written && `${verb} ${written}`, app.folder_path)}</p>
       ${app.score_reasoning ? `<p class="why">${esc(app.score_reasoning)}</p>` : ''}
       ${links(app, app.cv_path)}
       <div class="actions">

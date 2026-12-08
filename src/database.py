@@ -918,6 +918,20 @@ def list_waiting_applications(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(sql).fetchall()
 
 
+def get_waiting_application(conn: sqlite3.Connection, job_id: str) -> Optional[sqlite3.Row]:
+    """The job's generated application that waits for a decision, or None. Its documents can still be replaced."""
+    return conn.execute(
+        """
+        SELECT a.id, a.cv_path, a.cover_letter_path, j.status
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        WHERE a.job_id = ? AND a.generated_at IS NOT NULL AND a.app_status IS NULL AND a.user_decision IS NULL
+          AND j.status IN ('ready', 'delivered')
+        ORDER BY a.generated_at DESC LIMIT 1
+        """,
+        (job_id,),
+    ).fetchone()
+
+
 def list_recent_status_changes(conn: sqlite3.Connection, days: int = 7, limit: int = 20) -> list[sqlite3.Row]:
     """Status changes recorded in the last days, newest first, without imported and automatic ones."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()

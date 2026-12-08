@@ -234,6 +234,71 @@ class TestScoringFlow:
         assert client.post("/jobs/scores", json={"scores": bad}, headers=KEY).status_code == 422
 
 
+class TestRevisions:
+    @pytest.fixture
+    def app_id(self, client, cfg):
+        """A delivered application for job j1 that waits for a decision."""
+        _insert(cfg, "j1", score=7.0, status="queued")
+        app_id = self._draft(client, revise=False)["draft_id"]
+        client.post(f"/drafts/{app_id}/commit", headers=KEY)
+        (cfg.paths.working_dir / ".pending" / app_id / "cv.tex").write_text("current CV")
+        with db.get_conn(cfg.paths.db_path) as conn:
+            db.update_status(conn, "j1", "delivered")
+        return app_id
+
+    def _draft(self, client, cv_tex=CV_TEX, revise=True, status=200):
+        resp = client.post("/drafts", headers=KEY, json={"job_id": "j1", "cv_tex": cv_tex, "cover_letter_body": BODY,
+                                                         "revise": revise})
+        assert resp.status_code == status, resp.text
+        return resp.json()
+
+    def _context(self, client):
+        return client.get("/generation/context", params={"job_id": "j1"}, headers=KEY).json()
+
+    def test_replaces_the_documents_of_the_same_application(self, client, cfg, app_id):
+        assert self._context(client)["current_cv_tex"] == "current CV"
+        draft = self._draft(client, CV_TEX.replace("Tailored", "Revised"))
+        assert draft["is_revision"]
+        cv = cfg.paths.working_dir / ".pending" / app_id / "cv.pdf"
+        assert "Revised" not in cv.read_text()  # nothing changes before the commit
+
+        body = client.post(f"/drafts/{draft['draft_id']}/commit", headers=KEY).json()
+        assert (body["application_id"], body["status"], body["cv_path"]) == (app_id, "delivered", str(cv))
+        assert "Revised" in cv.read_text()
+        assert [a["id"] for a in _applications(cfg)] == [app_id]
+        assert [p.name for p in (cfg.paths.working_dir / ".pending").iterdir()] == [app_id]
+
+    def test_keeps_the_previous_version(self, client, cfg, app_id):
+        folder = cfg.paths.working_dir / ".pending" / app_id
+        before = (folder / "cv.pdf").read_text()
+        assert not client.get("/dashboard", headers=KEY).json()["waiting"][0]["revised"]
+        client.post(f"/drafts/{self._draft(client, CV_TEX.replace('Tailored', 'Revised'))['draft_id']}/commit",
+                    headers=KEY)
+
+        assert (folder / "previous_cv.pdf").read_text() == before
+        assert (folder / "previous_cv.tex").read_text() == "current CV"
+        assert client.get("/dashboard", headers=KEY).json()["waiting"][0]["revised"]
+        resp = client.get(f"/applications/{app_id}/documents/previous_cv", headers=KEY)
+        assert resp.status_code == 200 and resp.text == before
+        assert 'filename="Previous_' in resp.headers["content-disposition"]
+
+    def test_only_when_asked_for(self, client, cfg, app_id):
+        # A wrong job_id from an unattended run can't overwrite waiting documents
+        assert "revise=true" in self._draft(client, revise=False, status=409)["detail"]
+        _insert(cfg, "j2", score=7.0, status="queued")
+        resp = client.post("/drafts", headers=KEY, json={"job_id": "j2", "cv_tex": CV_TEX, "cover_letter_body": BODY,
+                                                         "revise": True})
+        assert resp.status_code == 409 and "no application waiting" in resp.json()["detail"]
+
+    def test_refused_once_decided(self, client, cfg, app_id):
+        draft_id = self._draft(client)["draft_id"]
+        client.post(f"/applications/{app_id}/decision", json={"decision": "rejected"}, headers=KEY)
+        assert client.post(f"/drafts/{draft_id}/commit", headers=KEY).status_code == 409
+        assert not (cfg.paths.working_dir / ".pending" / app_id).exists()
+        assert self._context(client)["current_cv_tex"] is None
+        self._draft(client, status=409)
+
+
 class TestDrafts:
     def _draft(self, client, **body):
         return client.post("/drafts", json={"cv_tex": CV_TEX, "cover_letter_body": BODY, **body}, headers=KEY)

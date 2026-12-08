@@ -52,6 +52,23 @@ I am considering this job:
 
 {WRITING_RULES}"""
 
+    @server.prompt(title="Revise an application")
+    def revise_application(company: str, changes: str) -> str:
+        """Change the CV or cover letter of an application that still waits in my dashboard."""
+        return f"""\
+Revise my application to {company}. What to change: {changes}
+
+1. Call the ApplAI tool get_application with company="{company}" and find the application that is not sent yet. If
+   several fit, ask me which one.
+2. Call get_generation_context with its job_id. Start from current_cv_tex and current_cover_letter_tex and change only
+   what I asked for. If they are missing, the application no longer waits: tell me and stop.
+3. Call draft_application with the job_id, revise=true and both documents, also the one that did not change. If
+   it reports problems, fix them and draft again.
+4. Tell me what you changed, then call generate_application with the draft_id and confirm it with me through its
+   preview. It replaces the documents in my dashboard.
+
+{WRITING_RULES}"""
+
     @server.prompt(title="Daily run")
     def daily_run(max_scores: str = "50", max_documents: str = "5") -> str:
         """Scrape, score new jobs, write documents for the best ones and announce them on Discord."""

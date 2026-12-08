@@ -24,7 +24,8 @@ Scoring: get_scoring_context (one posting) and list_jobs_to_score (scraped jobs)
 profile and threshold; score with them and store batch scores with record_scores.
 Documents: get_generation_context, then write the tailored CV LaTeX and cover letter body following its
 rules, then draft_application and fix any reported problems. generate_application turns the draft into
-an application that waits in the dashboard; the user applies themselves.
+an application that waits in the dashboard; the user applies themselves. The same three steps revise the
+documents of an application that still waits: start from the current ones in get_generation_context.
 Sources: add_jobs adds jobs you found (pasted links, web search, job alert emails) for scoring;
 watch_company adds a company's public job board, which every scrape then reads (list_watched_companies,
 unwatch_company).
@@ -34,8 +35,8 @@ says they sent an application or got an answer, record it with register_applicat
 update_application_status. An email alone is not enough: propose the change and wait for the user's yes,
 unless the user started the Gmail status check (automation/status_check.md in the ApplAI repository).
 For interview prep or follow-ups, combine get_application with the Gmail and Google Calendar connectors
-(read only) and web search. The apply_to_job, daily_run, import_job_alerts, interview_prep and
-application_status prompts describe the steps.
+(read only) and web search. The apply_to_job, revise_application, daily_run, import_job_alerts,
+interview_prep and application_status prompts describe the steps.
 generate_application and run_pipeline_phase always ask for confirmation first. If a call returns status
 'confirmation_required', show the preview to the user and only repeat the call with the
 confirmation_token after they approve.
