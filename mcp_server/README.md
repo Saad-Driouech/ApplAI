@@ -192,7 +192,7 @@ Layout: `server.py` (factory and HTTP app), `auth.py` (token verifier), `state.p
 
 - **Process-local runs.** Run tracking lives in memory. If the MCP server restarts, a phase keeps running in ApplAI but `get_pipeline_run` forgets it. Pending confirmation tokens are lost too; ask again.
 - **One user.** The HTTP transport admits a single WorkOS user. There are no scopes or roles.
-- **Claude usage.** Scoring and writing run on the client's Claude plan. Batches are capped (30 scores per `record_scores` call; `daily_run` defaults to 5 documents).
+- **Claude usage.** Scoring and writing run on the client's Claude plan. Batches are capped (30 scores per `record_scores` call; `daily_run` defaults to 50 scores and 5 documents). Documents cost far more than scores.
 - **Login-walled pages.** These can't be fetched; paste the text instead. LinkedIn job links are read from LinkedIn's public guest page with a single request, which LinkedIn often rate-limits (and usually blocks from datacenter hosts), so expect `needs_text` and let Claude find the employer's own posting.
 - **Watchlist coverage.** Only the seven ATSs above are supported. Companies on Workday, SuccessFactors or their own careers system can't be watched; Arbeitsagentur search often covers them.
 - **DNS rebinding.** The URL guard checks resolved addresses before connecting, and the HTTP client resolves again afterwards. That gap is accepted because callers must hold the API key.

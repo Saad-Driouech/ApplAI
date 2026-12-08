@@ -18,8 +18,8 @@ async def test_playbook_uses_every_tool_of_daily_run(make_client):
     playbook = PLAYBOOK.read_text()
     assert {"run_pipeline_phase", "list_jobs_to_score", "record_scores", "generate_application"} <= named
     assert sorted(t for t in named if f"`{t}`" not in playbook) == []
-    assert "limit 30" in playbook and "at most 5 jobs" in playbook
-
+    for text in (text, playbook):
+        assert "limit 25" in text and "at most 5 jobs" in text
 
 async def test_status_check_names_only_its_four_tools(make_client):
     async with make_client() as client:

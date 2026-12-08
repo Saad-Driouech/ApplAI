@@ -52,14 +52,15 @@ I am considering this job:
 {WRITING_RULES}"""
 
     @server.prompt(title="Daily run")
-    def daily_run(max_scores: str = "30", max_documents: str = "5") -> str:
+    def daily_run(max_scores: str = "50", max_documents: str = "5") -> str:
         """Scrape, score new jobs, write documents for the best ones and deliver them to Discord."""
         return f"""\
 Run today's ApplAI batch. This request is my approval for the confirmations it needs.
 
 1. Start run_pipeline_phase with phase "scrape", confirm it, and wait with get_pipeline_run until it finishes.
-2. Call list_jobs_to_score with limit {max_scores}. Score every job with the rubric, profile and learned
-   preferences it returns (decide is_job_posting too) and store all scores in one record_scores call.
+2. Score at most {max_scores} jobs in batches of 25: call list_jobs_to_score with limit 25 (or fewer, to stay within
+   the maximum), score every job with the rubric, profile and learned preferences it returns (decide is_job_posting
+   too) and store the batch in one record_scores call.
 3. Pick the jobs record_scores queued, best score first; if there are fewer than {max_documents}, add older
    queued jobs from list_jobs with status "queued". For at most {max_documents} jobs: call
    get_generation_context with the job_id, write the tailored CV and cover letter body, call
