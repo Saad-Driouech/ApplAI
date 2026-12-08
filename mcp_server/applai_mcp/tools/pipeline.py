@@ -54,8 +54,7 @@ PHASE_EFFECTS = {
     "generate": ["Generate a CV and cover letter for each queued job with ApplAI's own LLM (fails unless an LLM "
                  "key is configured; normally you write them with draft_application)",
                  "Write the PDFs into .pending/ for review"],
-    "deliver": ["Post up to 10 ready bundles to Discord for approval",
-                "Log each delivered job to the Notion tracker"],
+    "deliver": ["Announce all ready applications in one Discord message that links to the dashboard"],
 }
 PHASE_BACKLOG = {"score": "new", "generate": "queued", "deliver": "ready"}
 
@@ -72,7 +71,7 @@ async def _generate_preview(s: AppState, draft_id: str) -> Preview:
     effects = ["Create the pipeline job record for this posting (source 'mcp')"] if draft.job_id is None else []
     effects += [
         f"Register the draft's PDFs in .pending/{draft_id}/ as an application",
-        "Post it to Discord for your approve/reject decision and log it in Notion",
+        "Show it in the dashboard, where you decide on it",
     ]
     details = {
         "Job": f"{draft.title} at {draft.company} ({draft.country})",
@@ -172,20 +171,16 @@ def register(server: MCPServer) -> None:
         confirmation_token: Optional[ConfirmationToken] = None,
     ) -> Gated[GenerateResult]:
         """
-        Turn a checked draft from draft_application into an application and send it to Discord for the
-        user's approve/reject decision, logging it in Notion (requires user confirmation). Only this
-        application is sent. The first call returns a preview; see its message.
+        Turn a checked draft from draft_application into an application that waits in the user's dashboard
+        (requires user confirmation). Nothing is sent to the company: the user applies themselves.
+        The first call returns a preview; see its message.
         """
         if (blocked := unapproved(approval)) is not None:
             return blocked
         result = await state(ctx).api.commit_draft(draft_id)
-        if result.delivery_error:
-            message = (f"Application created for job {result.job_id} but not sent yet: {result.delivery_error}. "
-                       "run_pipeline_phase('deliver') sends it.")
-        else:
-            message = f"Application for job {result.job_id} sent to Discord for your approval."
+        message = f"The application for job {result.job_id} waits in your dashboard."
         if result.approved_dir:
-            message += f" Approving it moves the files into job_applications/{result.approved_dir}/."
+            message += f" Once you applied, its files move into job_applications/{result.approved_dir}/."
         return Gated(status="done", message=message, result=result)
 
     @server.tool(name=PHASE_TOOL, annotations=WRITE)
@@ -197,7 +192,7 @@ def register(server: MCPServer) -> None:
     ) -> Gated[PipelineRun]:
         """
         Start an ApplAI pipeline phase in the background (requires user confirmation): scrape job
-        boards or deliver ready bundles to Discord/Notion. 'score' and 'generate' use ApplAI's own LLM
+        boards or announce ready applications on Discord. 'score' and 'generate' use ApplAI's own LLM
         and only work when it has an API key. Returns a run_id immediately; poll get_pipeline_run.
         """
         if (blocked := unapproved(approval)) is not None:

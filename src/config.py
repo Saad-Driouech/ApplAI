@@ -99,6 +99,7 @@ class AppConfig:
     tier1_provider: str        # "gemini" | "groq" | "ollama"
     document_provider: str = "anthropic"   # "anthropic" | "groq"
     api_key: str = ""          # required on all API routes except /health and the Discord webhook
+    dashboard_url: str = ""    # linked in Discord notifications
     allowed_countries: frozenset = field(
         default_factory=lambda: frozenset({"DE", "SA", "AE", "CH", "QA", "NL"})
     )
@@ -222,6 +223,7 @@ def load() -> AppConfig:
         tier1_provider=tier1_provider,
         document_provider=document_provider,
         api_key=_optional("APPLAI_API_KEY", ""),
+        dashboard_url=_optional("DASHBOARD_URL", ""),
         score_threshold=float(_optional("SCORE_THRESHOLD", "6.0")),
         job_max_age_days=int(_optional("JOB_MAX_AGE_DAYS", "30")),
         score_batch_size=int(_optional("SCORE_BATCH_SIZE", "50")),

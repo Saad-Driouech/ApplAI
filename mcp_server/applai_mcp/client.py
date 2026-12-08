@@ -93,9 +93,8 @@ class ApplAIClient:
         return Draft.model_validate(await self._request("GET", f"/drafts/{quote(draft_id, safe='')}"))
 
     async def commit_draft(self, draft_id: str) -> GenerateResult:
-        # Includes uploading the PDFs to Discord and logging to Notion
-        return GenerateResult.model_validate(await self._request(
-            "POST", f"/drafts/{quote(draft_id, safe='')}/commit", timeout=self._settings.generate_timeout_seconds))
+        return GenerateResult.model_validate(
+            await self._request("POST", f"/drafts/{quote(draft_id, safe='')}/commit"))
 
     async def get_job(self, job_id: str, clean: bool = False) -> JobDetail:
         params = {"clean": "true"} if clean else None

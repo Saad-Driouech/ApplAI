@@ -19,12 +19,12 @@ from applai_mcp.tools import applications, batch, pipeline, prep, scoring, watch
 
 INSTRUCTIONS = """\
 ApplAI is the user's job-application pipeline. You do the scoring and writing; ApplAI scrapes job boards,
-stores jobs, compiles documents and delivers them to Discord (for approval) and Notion.
+stores jobs, compiles documents and shows them in the user's dashboard, where the user decides on them.
 Scoring: get_scoring_context (one posting) and list_jobs_to_score (scraped jobs) give you the rubric,
 profile and threshold; score with them and store batch scores with record_scores.
 Documents: get_generation_context, then write the tailored CV LaTeX and cover letter body following its
 rules, then draft_application and fix any reported problems. generate_application turns the draft into
-an application and sends it to Discord for the user's approval.
+an application that waits in the dashboard; the user applies themselves.
 Sources: add_jobs adds jobs you found (pasted links, web search, job alert emails) for scoring;
 watch_company adds a company's public job board, which every scrape then reads (list_watched_companies,
 unwatch_company).

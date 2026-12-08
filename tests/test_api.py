@@ -22,6 +22,7 @@ def client(tmp_path, monkeypatch):
     db.init_db(tmp_path / "t.db")
     monkeypatch.setattr(api, "_cfg", SimpleNamespace(
         api_key="test-key",
+        dashboard_url="https://dash",
         paths=SimpleNamespace(db_path=tmp_path / "t.db", working_dir=tmp_path),
         discord=SimpleNamespace(public_key=_PUBLIC_HEX, allowed_user_ids=frozenset(), bot_token="x", channel_id="1"),
     ))
@@ -74,18 +75,24 @@ class TestDiscordInteractions:
         request["content"] = json.dumps({"type": 3}).encode()
         assert client.post("/discord/interactions", **request).status_code == 401
 
-    def test_button_click_scheduled(self, client):
-        click = {"type": 3, "data": {"custom_id": "approve_a1"}, "message": {"id": "m1"},
+    def test_rescue_click_scheduled(self, client):
+        click = {"type": 3, "data": {"custom_id": "rescue_j1"}, "message": {"id": "m1"},
                  "member": {"user": {"id": "42"}}}
-        with mock.patch.object(api, "_process_decision") as process:
+        with mock.patch.object(api, "_process_rescue") as process:
             assert client.post("/discord/interactions", **_signed(click)).json() == {"type": 6}
-        process.assert_called_once_with("a1", "approved", "m1")
+        process.assert_called_once_with("j1", "m1")
+
+    @pytest.mark.parametrize("button", ["approve_a1", "reject_a1"])
+    def test_old_decision_buttons_point_to_the_dashboard(self, client, button):
+        click = {"type": 3, "data": {"custom_id": button}, "message": {"id": "m1"}, "user": {"id": "42"}}
+        reply = client.post("/discord/interactions", **_signed(click)).json()
+        assert reply["type"] == 4 and reply["data"]["flags"] == 64 and "https://dash" in reply["data"]["content"]
 
     def test_disallowed_user_gets_ephemeral_refusal(self, client):
         api._cfg.discord.allowed_user_ids = frozenset({"42"})
-        click = {"type": 3, "data": {"custom_id": "approve_a1"}, "message": {"id": "m1"},
+        click = {"type": 3, "data": {"custom_id": "rescue_j1"}, "message": {"id": "m1"},
                  "member": {"user": {"id": "99"}}}
-        with mock.patch.object(api, "_process_decision") as process:
+        with mock.patch.object(api, "_process_rescue") as process:
             reply = client.post("/discord/interactions", **_signed(click)).json()
         assert reply["type"] == 4 and reply["data"]["flags"] == 64
         process.assert_not_called()

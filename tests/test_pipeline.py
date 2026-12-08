@@ -73,7 +73,7 @@ def _deliver_cfg(tmp_path):
     cfg = SimpleNamespace(
         paths=SimpleNamespace(db_path=tmp_path / "t.db", working_dir=tmp_path),
         discord=SimpleNamespace(bot_token="x", channel_id="1"),
-        notion=SimpleNamespace(api_token="x", job_tracker_db_id="x"),
+        dashboard_url="https://dash",
     )
     db.init_db(cfg.paths.db_path)
     cv, cl = tmp_path / "cv.pdf", tmp_path / "cl.pdf"
@@ -97,28 +97,29 @@ def _job(cfg):
 
 
 class TestDeliver:
-    def test_notion_failure_does_not_resend(self, tmp_path):
+    @pytest.fixture
+    def discord(self):
+        with mock.patch("src.delivery.discord_bot.DiscordDelivery") as discord:
+            discord.return_value.send_text.return_value = "m1"
+            yield discord.return_value
+
+    def test_announced_once(self, tmp_path, discord):
         cfg = _deliver_cfg(tmp_path)
-        with mock.patch("src.delivery.discord_bot.DiscordDelivery") as discord, \
-             mock.patch("src.delivery.notion_tracker.NotionTracker") as notion:
-            discord.return_value.send_bundle.return_value = "m1"
-            notion.return_value.log_job.side_effect = RuntimeError("Notion down")
-            assert pipeline.phase_deliver(cfg) == 1
-            assert pipeline.phase_deliver(cfg) == 0
-        discord.return_value.send_bundle.assert_called_once()
-        discord.return_value.close.assert_called()
+        assert pipeline.phase_deliver(cfg) == 1
+        assert pipeline.phase_deliver(cfg) == 0
+        discord.send_text.assert_called_once()
+        discord.close.assert_called_once()
         assert tuple(_job(cfg)) == ("delivered", 0, "m1")
 
-    def test_discord_failures_are_counted(self, tmp_path):
+    def test_discord_failure_keeps_them_ready(self, tmp_path, discord):
         cfg = _deliver_cfg(tmp_path)
-        with mock.patch("src.delivery.discord_bot.DiscordDelivery") as discord, \
-             mock.patch("src.delivery.notion_tracker.NotionTracker"):
-            discord.return_value.send_bundle.side_effect = RuntimeError("400 Bad Request")
-            for _ in range(db.MAX_ATTEMPTS):
+        discord.send_text.side_effect = RuntimeError("Discord down")
+        for _ in range(db.MAX_ATTEMPTS + 1):
+            with pytest.raises(RuntimeError):
                 pipeline.phase_deliver(cfg)
-        assert tuple(_job(cfg)) == ("failed", db.MAX_ATTEMPTS, None)
+        assert tuple(_job(cfg)) == ("ready", 0, None)
 
-    def test_deliver_only_selected_applications(self, tmp_path):
+    def test_one_message_for_all(self, tmp_path, discord):
         cfg = _deliver_cfg(tmp_path)
         with db.get_conn(cfg.paths.db_path) as conn:
             db.upsert_job(conn, {
@@ -128,23 +129,18 @@ class TestDeliver:
             db.update_status(conn, "j2", "ready")
             db.create_application(conn, {"id": "a2", "job_id": "j2", "cv_path": str(tmp_path / "cv.pdf"),
                                          "cover_letter_path": str(tmp_path / "cl.pdf")})
-        with mock.patch("src.delivery.discord_bot.DiscordDelivery") as discord, \
-             mock.patch("src.delivery.notion_tracker.NotionTracker"):
-            discord.return_value.send_bundle.return_value = "m2"
-            assert pipeline.phase_deliver(cfg, app_ids=["a2"]) == 1
-        [call] = discord.return_value.send_bundle.call_args_list
-        assert call.kwargs["app_id"] == "a2"
+        assert pipeline.phase_deliver(cfg) == 2
+        [call] = discord.send_text.call_args_list
+        assert all(text in call.args[0] for text in ("2 new applications", "Acme", "Other", "https://dash"))
         with db.get_conn(cfg.paths.db_path) as conn:
             statuses = dict(conn.execute("SELECT id, status FROM jobs").fetchall())
-        assert statuses == {"j1": "ready", "j2": "delivered"}
+        assert statuses == {"j1": "delivered", "j2": "delivered"}
 
-    def test_missing_documents_counted_not_sent(self, tmp_path):
+    def test_missing_documents_counted_not_announced(self, tmp_path, discord):
         cfg = _deliver_cfg(tmp_path)
         (tmp_path / "cv.pdf").unlink()
-        with mock.patch("src.delivery.discord_bot.DiscordDelivery") as discord, \
-             mock.patch("src.delivery.notion_tracker.NotionTracker"):
-            pipeline.phase_deliver(cfg)
-        discord.return_value.send_bundle.assert_not_called()
+        assert pipeline.phase_deliver(cfg) == 0
+        discord.send_text.assert_not_called()
         assert tuple(_job(cfg))[:2] == ("ready", 1)
 
 

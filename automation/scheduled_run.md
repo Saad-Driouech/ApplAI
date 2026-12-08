@@ -8,7 +8,7 @@ prompt in `mcp_server/applai_mcp/prompts.py`; change both together. A limit in t
 
 Nobody is watching this run. Starting it is my approval for the confirmations below: when `run_pipeline_phase` or
 `generate_application` returns `confirmation_required`, repeat the same call with its `confirmation_token`.
-Every application still waits for my Approve or Reject in Discord.
+Nothing is sent to a company: every application waits in my dashboard until I decide on it.
 
 ## Steps
 
@@ -26,15 +26,14 @@ Every application still waits for my Approve or Reject in Discord.
       body, and calls `draft_application` with both. If that reports problems, such as a CV longer than the
       template's page limit, it fixes them and drafts again. It returns only the `draft_id`, or the reason after
       three failed drafts.
-   2. Call `generate_application` with the `draft_id` and confirm it. It sends that application to Discord. If there
-      is no draft, skip the job and note why.
+   2. Call `generate_application` with the `draft_id` and confirm it. If there is no draft, skip the job and note why.
 
    If subagents can't use the ApplAI tools, call `get_generation_context` and `draft_application` yourself and pass the
    context to the subagent. If you can't choose a subagent's model, write the documents yourself.
-4. **Deliver.** Only if a `generate_application` result reported a `delivery_error`: call `run_pipeline_phase`
-   with phase `deliver`, confirm it, and poll `get_pipeline_run` until it finishes.
-5. **Report.** Print one short summary: jobs scraped, pre-filtered, scored, queued, documents generated and
-   delivered, jobs skipped while writing (with the reason), and anything that failed. Then call `get_stats` and list
+4. **Deliver.** If you generated any application: call `run_pipeline_phase` with phase `deliver` once, confirm it, and
+   poll `get_pipeline_run` until it finishes. It announces them all in one Discord message.
+5. **Report.** Print one short summary: jobs scraped, pre-filtered, scored, queued, applications generated, jobs
+   skipped while writing (with the reason), and anything that failed. Then call `get_stats` and list
    its `unregistered_folders`, if any: hand-prepared applications I forgot to register. Don't register them yourself.
 
 ## Rules

@@ -384,20 +384,11 @@ class TestGenerateApplicationTokenFlow:
             done = await call(client, "generate_application",
                               {"draft_id": DRAFT_ID, "confirmation_token": first["confirmation_token"]})
         assert done["status"] == "done" and done["result"]["application_id"] == DRAFT_ID
-        assert done["message"] == ("Application for job j1 sent to Discord for your approval. "
-                                   "Approving it moves the files into job_applications/germany/Acme/AI_Engineer/.")
-        assert "Post it to Discord" in first["preview"]["side_effects"][-1]
+        assert done["message"] == ("The application for job j1 waits in your dashboard. Once you applied, "
+                                   "its files move into job_applications/germany/Acme/AI_Engineer/.")
+        assert "dashboard" in first["preview"]["side_effects"][-1]
         assert len(fake_api.calls(COMMIT)) == 1
         assert len(fake_api.calls(f"GET /drafts/{DRAFT_ID}")) == 1  # the preview is not recomputed on confirm
-
-    async def test_delivery_error_is_reported(self, make_client, fake_api):
-        fake_api.routes[COMMIT] = {**COMMITTED, "status": "ready",
-                                   "delivery_error": "Another delivery is running; the next 'deliver' run sends it"}
-        async with make_client() as client:
-            token = (await call(client, "generate_application", {"draft_id": DRAFT_ID}))["confirmation_token"]
-            done = await call(client, "generate_application", {"draft_id": DRAFT_ID, "confirmation_token": token})
-        assert "not sent yet: Another delivery is running" in done["message"]
-        assert "run_pipeline_phase('deliver')" in done["message"]
 
     async def test_new_job_and_warnings_shown_in_preview(self, make_client, fake_api):
         fake_api.routes[f"GET /drafts/{DRAFT_ID}"] = draft(job_id=None, cv_pages=2, warnings=["CV is 2 pages"])

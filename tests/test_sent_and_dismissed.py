@@ -54,6 +54,15 @@ class TestSent:
         assert (cfg.paths.working_dir / ROLE_DIR / "Jane_Doe_Acme_CV.pdf").is_file()
         assert not pending_dir(cfg.paths.working_dir, app_id).exists()
 
+    def test_other_roles_at_the_company_are_untouched(self, client, cfg, app_id):  # noqa: F811
+        earlier = cfg.paths.working_dir / "germany" / "Acme" / "Data_Scientist" / "JD.txt"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text("earlier JD")
+        for _ in range(2):
+            client.post(f"/applications/{app_id}/status", json={"status": "applied"}, headers=KEY)
+        assert earlier.read_text() == "earlier JD"
+        assert {p.name for p in earlier.parents[1].iterdir()} == {"Data_Scientist", "ML_Engineer"}
+
     def test_registering_files_the_documents(self, client, app_id):
         body = client.post("/applications", json={"job_id": "j1"}, headers=KEY).json()
         assert body["application"]["application_id"] == app_id

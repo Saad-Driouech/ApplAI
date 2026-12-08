@@ -7,8 +7,7 @@ This module wires all components together and is called by n8n
   1. Scrape jobs from all configured boards
   2. Score 'new' jobs via Gemini
   3. Generate documents (CV + cover letter) for 'queued' jobs
-  4. Send bundles to Discord for review
-  5. Log everything to Notion
+  4. Announce new applications on Discord; you decide on them in the dashboard
 
 Each phase can also be run independently via the CLI flags below.
 
@@ -382,85 +381,46 @@ def phase_generate(cfg) -> int:
 
 
 @_exclusive("deliver")
-def phase_deliver(cfg, app_ids: list[str] | None = None) -> int:
-    """Send ready bundles (up to 10, or only *app_ids*) to Discord and log them to Notion."""
-    from src.delivery.discord_bot import DiscordDelivery
-    from src.delivery.notion_tracker import NotionTracker
+def phase_deliver(cfg) -> int:
+    """
+    Announce all ready applications in one Discord message and mark them delivered. If Discord fails,
+    they stay 'ready' (and visible in the dashboard) for the next run and the error is raised.
+    """
+    from src.delivery.discord_bot import DiscordDelivery, review_message
 
-    discord = DiscordDelivery(
-        bot_token=cfg.discord.bot_token,
-        channel_id=cfg.discord.channel_id,
-    )
-    notion = NotionTracker(
-        api_token=cfg.notion.api_token,
-        database_id=cfg.notion.job_tracker_db_id,
-    )
-
-    delivered = 0
-    # Only "?" placeholders are interpolated; the ids are bound as parameters
-    only = f"AND a.id IN ({','.join('?' * len(app_ids))})" if app_ids else ""
     with db.get_conn(cfg.paths.db_path) as conn:
-        rows = conn.execute(f"""
-            SELECT a.*, j.title, j.company, j.country, j.city, j.score, j.score_reasoning,
-                   j.source_url, j.id as job_id
+        rows = [dict(r) for r in conn.execute("""
+            SELECT a.id, a.job_id, a.cv_path, a.cover_letter_path, j.title, j.company, j.score
             FROM applications a
             JOIN jobs j ON a.job_id = j.id
-            WHERE j.status = 'ready' AND a.user_decision IS NULL AND a.discord_msg_id IS NULL {only}
-            LIMIT 10
-        """, app_ids or ()).fetchall()  # nosec B608
+            WHERE j.status = 'ready' AND a.user_decision IS NULL AND a.app_status IS NULL
+              AND a.discord_msg_id IS NULL
+            ORDER BY j.score DESC
+        """)]
 
+    ready = []
+    for app in rows:
+        if all(Path(app[key] or "").is_file() for key in ("cv_path", "cover_letter_path")):
+            ready.append(app)
+            continue
+        log.error("Documents missing for app %s", app["id"])
+        with db.get_conn(cfg.paths.db_path) as conn:
+            db.record_failure(conn, app["job_id"], "ready", "Documents missing")
+    if not ready:
+        return 0
+
+    discord = DiscordDelivery(bot_token=cfg.discord.bot_token, channel_id=cfg.discord.channel_id)
     try:
-        for row in rows:
-            app = dict(row)
-            job_id = app["job_id"]
-            job = {
-                "id": job_id,
-                "title": app["title"],
-                "company": app["company"],
-                "country": app["country"],
-                "city": app.get("city", ""),
-                "score": app["score"],
-                "source_url": app["source_url"],
-            }
-
-            cv_path = Path(app["cv_path"] or "")
-            cl_path = Path(app["cover_letter_path"] or "")
-            try:
-                if not cv_path.is_file() or not cl_path.is_file():
-                    raise FileNotFoundError(f"documents missing: {cv_path}, {cl_path}")
-                msg_id = discord.send_bundle(
-                    app_id=app["id"],
-                    job=job,
-                    cv_path=cv_path,
-                    cover_letter_path=cl_path,
-                    score=app["score"] or 0.0,
-                    reasoning=app["score_reasoning"] or "",
-                )
-            except Exception as exc:
-                log.error("Delivery failed for app %s: %s", app["id"], exc, exc_info=True)
-                with db.get_conn(cfg.paths.db_path) as conn:
-                    db.record_failure(conn, job_id, "ready", f"{type(exc).__name__}: {exc}")
-                continue
-
-            # Record the send immediately: a later failure must never cause a re-send
-            with db.get_conn(cfg.paths.db_path) as conn:
-                conn.execute("UPDATE applications SET discord_msg_id = ? WHERE id = ?", (msg_id, app["id"]))
-                db.complete_stage(conn, job_id, "delivered")
-            delivered += 1
-
-            try:
-                notion_page_id = notion.log_job(job, app)
-                with db.get_conn(cfg.paths.db_path) as conn:
-                    conn.execute(
-                        "UPDATE applications SET notion_page_id = ? WHERE id = ?", (notion_page_id, app["id"])
-                    )
-            except Exception as exc:
-                log.error("Notion logging failed for app %s (bundle already delivered): %s", app["id"], exc)
+        msg_id = discord.send_text(review_message(ready, cfg.dashboard_url))
     finally:
         discord.close()
 
-    log.info("Deliver phase complete: %d bundles sent", delivered)
-    return delivered
+    with db.get_conn(cfg.paths.db_path) as conn:
+        for app in ready:
+            conn.execute("UPDATE applications SET discord_msg_id = ? WHERE id = ?", (msg_id, app["id"]))
+            db.complete_stage(conn, app["job_id"], "delivered")
+    log.info("Deliver phase complete: %d applications announced", len(ready))
+    return len(ready)
 
 
 def run_all(cfg) -> None:

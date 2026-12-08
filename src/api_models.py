@@ -129,8 +129,7 @@ class GenerateResponse(BaseModel):
     score: Optional[float]
     cv_path: str
     cover_letter_path: str
-    approved_dir: str = Field(description="Folder under the working directory that approving moves the files into")
-    delivery_error: Optional[str] = Field(None, description="Why it is still 'ready' instead of delivered to Discord")
+    approved_dir: str = Field(description="Folder under the working directory that the files move into once applied")
 
 
 class JobListResponse(BaseModel):

@@ -187,12 +187,10 @@ class GenerateResult(_ApiModel):
     score: Optional[float]
     cv_path: str
     cover_letter_path: str
-    approved_dir: Optional[str] = Field(None, description="Folder under job_applications/ that approving moves the "
-                                                          "files into; quote it exactly")
-    delivery_error: Optional[str] = Field(None, description="Why it was not sent to Discord yet")
-    next_step: str = Field("The user approves or rejects it in Discord; approving moves the files into "
-                           "job_applications/ at approved_dir. If delivery_error is set, run_pipeline_phase('deliver') "
-                           "sends it later.")
+    approved_dir: Optional[str] = Field(None, description="Folder under job_applications/ that the files move into "
+                                                          "once the user applied; quote it exactly")
+    next_step: str = Field("The user applies themselves and clicks Applied in the dashboard, or tells you so: then "
+                           "call register_application with the job_id.")
 
 
 class IngestOutcome(_ApiModel):

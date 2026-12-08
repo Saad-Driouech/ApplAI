@@ -10,7 +10,7 @@ import src.api as api
 import src.database as db
 from src.documents.cv_generator import CVGenerationError
 from src.matching.gemini_client import SCORING_RUBRIC
-from src.utils.locks import PhaseBusy, phase_lock
+from src.utils.locks import phase_lock
 
 KEY = {"X-API-Key": "test-key"}
 JD = "We are hiring an AI Engineer to build LLM agents in Python. " * 10
@@ -69,22 +69,7 @@ def template(tmp_path):
 
 
 @pytest.fixture
-def deliveries(monkeypatch):
-    """Applications passed to phase_deliver; set .result to an int or an exception."""
-    calls = SimpleNamespace(app_ids=[], result=1)
-
-    def deliver(cfg, app_ids=None):
-        calls.app_ids.append(app_ids)
-        if isinstance(calls.result, Exception):
-            raise calls.result
-        return calls.result
-
-    monkeypatch.setattr(api, "phase_deliver", deliver)
-    return calls
-
-
-@pytest.fixture
-def client(cfg, renderers, template, deliveries, monkeypatch):
+def client(cfg, renderers, template, monkeypatch):
     def no_llm(*args, **kwargs):
         raise AssertionError("the Claude-authored flow must not call an LLM")
 
@@ -264,40 +249,19 @@ class TestDrafts:
         assert (cfg.paths.working_dir / ".pending" / body["draft_id"] / "cv.pdf").exists()
         assert _applications(cfg) == [] and _row(cfg, "j1")["status"] == "queued"
 
-    def test_commit_registers_and_delivers_only_this_application(self, client, cfg, deliveries):
+    def test_commit_registers_the_application(self, client, cfg):
         _insert(cfg, "j1", score=7.0, status="queued")
         draft_id = self._draft(client, job_id="j1").json()["draft_id"]
         resp = client.post(f"/drafts/{draft_id}/commit", headers=KEY)
         assert resp.status_code == 200
         body = resp.json()
-        assert (body["application_id"], body["status"], body["delivery_error"]) == (draft_id, "delivered", None)
+        assert (body["application_id"], body["status"]) == (draft_id, "ready")
         assert body["approved_dir"] == "germany/Acme/ML_Engineer"
-        assert deliveries.app_ids == [[draft_id]]
-        assert _row(cfg, "j1")["status"] == "ready"  # the fake delivery leaves the DB as commit set it
+        assert _row(cfg, "j1")["status"] == "ready"
         [app] = _applications(cfg)
         assert app["id"] == draft_id and app["cv_path"].endswith(f"{draft_id}/cv.pdf")
         assert client.get(f"/drafts/{draft_id}", headers=KEY).json()["committed"]
         assert client.post(f"/drafts/{draft_id}/commit", headers=KEY).status_code == 409
-
-    def test_commit_without_delivery(self, client, cfg, deliveries):
-        _insert(cfg, "j1", score=7.0, status="queued")
-        draft_id = self._draft(client, job_id="j1").json()["draft_id"]
-        body = client.post(f"/drafts/{draft_id}/commit", params={"deliver": False}, headers=KEY).json()
-        assert (body["status"], body["delivery_error"], deliveries.app_ids) == ("ready", None, [])
-
-    @pytest.mark.parametrize("result,message", [
-        (0, "Sending to Discord failed"),
-        (PhaseBusy("Pipeline phase 'deliver' is already running"), "Another delivery is running"),
-        (RuntimeError("Discord down"), "Delivery failed (RuntimeError)"),
-    ])
-    def test_delivery_problem_keeps_the_commit(self, client, cfg, deliveries, result, message):
-        _insert(cfg, "j1", score=7.0, status="queued")
-        draft_id = self._draft(client, job_id="j1").json()["draft_id"]
-        deliveries.result = result
-        resp = client.post(f"/drafts/{draft_id}/commit", headers=KEY)
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "ready" and message in resp.json()["delivery_error"]
-        assert [a["id"] for a in _applications(cfg)] == [draft_id]
 
     def test_skipped_job_can_be_drafted_and_committed(self, client, cfg):
         _insert(cfg, "j1", score=4.0, status="skipped")

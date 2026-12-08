@@ -5,7 +5,7 @@ Endpoints:
   POST /scrape                — run all scrapers
   POST /score                 — score 'new' jobs via Gemini/Groq
   POST /generate              — generate CV + cover letter for 'queued' jobs
-  POST /deliver               — send ready bundles to Discord + log to Notion
+  POST /deliver               — announce ready applications in one Discord message
   POST /discord/interactions  — Discord button interaction webhook
   GET  /health                — liveness check
   GET  /stats                 — pipeline job counts by status and application counts by status
@@ -25,7 +25,7 @@ Claude-authored flow (Claude scores and writes through the MCP server, ApplAI st
   GET  /generation/context    — CV template, writing rules and profile
   POST /drafts                — render Claude's CV + cover letter into .pending/<draft_id>/
   GET  /drafts/{draft_id}     — a draft's page counts and job
-  POST /drafts/{id}/commit    — turn a draft into an application and deliver it to Discord + Notion
+  POST /drafts/{id}/commit    — turn a draft into an application that waits in the dashboard
 
 Company watchlist (public ATS job boards the scrape phase polls):
   POST /watchlist/detect      — find a company's board from its careers URL or name
@@ -524,7 +524,7 @@ def ingest_jobs(req: IngestRequest):
 
 @app.post("/jobs/generate", dependencies=_auth, response_model=GenerateResponse)
 def generate_job(req: GenerateRequest):
-    """Generate CV + cover letter for one job into .pending/; delivery and approval follow the normal flow."""
+    """Generate CV + cover letter for one job into .pending/; it then waits in the dashboard."""
     cfg = _get_cfg()
     if not cfg.documents_llm_enabled:
         raise HTTPException(status_code=503, detail=_LLM_DISABLED)
@@ -561,7 +561,7 @@ def generate_job(req: GenerateRequest):
 
 
 def _approved_dir(cfg, job: dict) -> str:
-    """Where approving the bundle files it, relative to the working directory (same rule as promote_to_final)."""
+    """Where the documents go once applied, relative to the working directory (same rule as promote_to_final)."""
     from src.utils.file_manager import final_dir
 
     folder = final_dir(cfg.paths.working_dir, job["country"] or "", job["company"] or "", job["title"] or "")
@@ -775,10 +775,10 @@ def get_draft(draft_id: str):
 
 
 @app.post("/drafts/{draft_id}/commit", dependencies=_auth, response_model=GenerateResponse)
-def commit_draft(draft_id: str, deliver: bool = Query(True, description="Post it to Discord and Notion now")):
+def commit_draft(draft_id: str):
     """
-    Create or queue the draft's job, register the draft as a 'ready' application, and deliver it.
-    A delivery failure leaves it 'ready' for the next deliver run and is reported in delivery_error.
+    Create or queue the draft's job and register the draft as a 'ready' application. It shows in the
+    dashboard at once; the next deliver run announces it on Discord.
     """
     cfg = _get_cfg()
     record = _load_draft(cfg, draft_id)
@@ -806,29 +806,14 @@ def commit_draft(draft_id: str, deliver: bool = Query(True, description="Post it
         raise HTTPException(status_code=409, detail=str(exc))
 
     audit("draft_committed", draft_id=draft_id, job_id=job["id"])
-
-    status, delivery_error = "ready", None
-    if deliver:
-        try:
-            if phase_deliver(cfg, app_ids=[draft_id]):
-                status = "delivered"
-            else:
-                delivery_error = "Sending to Discord failed (see the ApplAI log); the next 'deliver' run retries it"
-        except PhaseBusy:
-            delivery_error = "Another delivery is running; the next 'deliver' run sends it"
-        except Exception as exc:
-            log.error("Delivering draft %s failed", draft_id, exc_info=True)
-            delivery_error = f"Delivery failed ({type(exc).__name__}); the next 'deliver' run retries it"
-
     return GenerateResponse(
         job_id=job["id"],
         application_id=draft_id,
-        status=status,
+        status="ready",
         score=job["score"],
         cv_path=record["cv_path"],
         cover_letter_path=record["cover_letter_path"],
         approved_dir=_approved_dir(cfg, job),
-        delivery_error=delivery_error,
     )
 
 
@@ -1224,14 +1209,14 @@ async def discord_interactions(
     x_signature_timestamp: str = Header(None),
 ):
     """
-    Receives Discord button interactions (Approve / Reject).
+    Receives Discord button interactions (Rescue, in the skipped-jobs digest).
 
     Discord requires:
       1. Ed25519 signature verification on every request.
       2. A response within 3 seconds.
 
     We ACK immediately (type 6 = deferred message update) and process
-    the decision in a background task.
+    the rescue in a background task.
     """
     body = await request.body()
     cfg = _get_cfg()
@@ -1258,25 +1243,21 @@ async def discord_interactions(
         user = payload.get("member", {}).get("user") or payload.get("user") or {}
         if cfg.discord.allowed_user_ids and user.get("id") not in cfg.discord.allowed_user_ids:
             # Ephemeral reply, visible only to the clicker
-            return {"type": 4, "data": {"content": "You are not allowed to decide on applications.", "flags": 64}}
+            return {"type": 4, "data": {"content": "You are not allowed to use these buttons.", "flags": 64}}
 
         custom_id = payload.get("data", {}).get("custom_id", "")
         msg_id = payload.get("message", {}).get("id", "")
 
-        if custom_id.startswith("approve_"):
-            app_id, decision = custom_id[len("approve_"):], "approved"
-        elif custom_id.startswith("reject_"):
-            app_id, decision = custom_id[len("reject_"):], "rejected"
-        elif custom_id.startswith("rescue_"):
+        if custom_id.startswith("rescue_"):
             job_id = custom_id[len("rescue_"):]
             background_tasks.add_task(_process_rescue, job_id, msg_id)
+            # Deferred message update — no loading spinner, we'll edit the message ourselves
             return {"type": 6}
-        else:
-            return Response(content="Unknown interaction", status_code=400)
-
-        background_tasks.add_task(_process_decision, app_id, decision, msg_id)
-        # Deferred message update — no loading spinner, we'll edit the message ourselves
-        return {"type": 6}
+        if custom_id.startswith(("approve_", "reject_")):
+            # Buttons on messages sent before the dashboard
+            content = f"Applications are decided in the dashboard now. {cfg.dashboard_url}".strip()
+            return {"type": 4, "data": {"content": content, "flags": 64}}
+        return Response(content="Unknown interaction", status_code=400)
 
     return Response(content="Unhandled interaction type", status_code=400)
 
@@ -1345,56 +1326,3 @@ def _process_rescue(job_id: str, msg_id: str) -> None:
 
     audit("job_rescued", job_id=job_id, title=row["title"], company=row["company"])
     log.info("Job rescued: %s — %s @ %s", job_id, row["title"], row["company"])
-
-
-def _process_decision(app_id: str, decision: str, msg_id: str) -> None:
-    """Background task: apply a button click. Idempotent — repeated clicks only re-sync Discord."""
-    cfg = _get_cfg()
-
-    with db.get_conn(cfg.paths.db_path) as conn:
-        row = conn.execute(
-            """SELECT a.*, j.title, j.company, j.country, j.id as job_id
-               FROM applications a
-               JOIN jobs j ON a.job_id = j.id
-               WHERE a.id = ?""",
-            (app_id,),
-        ).fetchone()
-
-    if not row:
-        log.warning("Decision received for unknown app_id=%s", app_id)
-        return
-
-    app = dict(row)
-
-    if not decisions.apply_decision(cfg, app_id, decision):
-        with db.get_conn(cfg.paths.db_path) as conn:
-            existing = db.get_application(conn, app_id)["user_decision"]
-        log.info("App %s already decided (%s); ignoring repeated click", app_id, existing)
-        _update_discord_decision(cfg, msg_id, existing, app.get("title", ""))
-        return
-
-    # Notion is a secondary record — its failure must not leave Discord buttons live
-    if app.get("notion_page_id"):
-        from src.delivery.notion_tracker import NotionTracker
-        try:
-            NotionTracker(
-                api_token=cfg.notion.api_token,
-                database_id=cfg.notion.job_tracker_db_id,
-            ).record_decision(app["notion_page_id"], decision)
-        except Exception:
-            log.error("Notion update failed for app %s", app_id, exc_info=True)
-
-    _update_discord_decision(cfg, msg_id, decision, app.get("title", ""))
-
-
-def _update_discord_decision(cfg, msg_id: str, decision: str, job_title: str) -> None:
-    """Edit the Discord message to show the decision and remove the buttons."""
-    from src.delivery.discord_bot import DiscordDelivery
-    discord = DiscordDelivery(
-        bot_token=cfg.discord.bot_token,
-        channel_id=cfg.discord.channel_id,
-    )
-    try:
-        discord.update_decision(msg_id, decision, job_title=job_title)
-    finally:
-        discord.close()

@@ -45,15 +45,16 @@ I am considering this job:
    and the cover letter body.
 5. Call draft_application with the same {source}, your score and both documents. If it reports problems, such as
    a CV longer than the template's page limit, fix them and draft again.
-6. Call generate_application with the draft_id and confirm it with me through its preview. It sends the
-   application to Discord, where I approve or reject it; tell me the folder approving files it into.
-7. Approving does not send it: I apply myself. Once I tell you I did, call register_application with the job_id.
+6. Call generate_application with the draft_id and confirm it with me through its preview. The application then
+   waits in my dashboard, with the PDFs.
+7. I apply myself and click Applied there. If I tell you instead that I applied, call register_application with
+   the job_id.
 
 {WRITING_RULES}"""
 
     @server.prompt(title="Daily run")
     def daily_run(max_scores: str = "50", max_documents: str = "5") -> str:
-        """Scrape, score new jobs, write documents for the best ones and deliver them to Discord."""
+        """Scrape, score new jobs, write documents for the best ones and announce them on Discord."""
         return f"""\
 Run today's ApplAI batch. This request is my approval for the confirmations it needs.
 
@@ -64,11 +65,10 @@ Run today's ApplAI batch. This request is my approval for the confirmations it n
 3. Pick the jobs record_scores queued, best score first; if there are fewer than {max_documents}, add older
    queued jobs from list_jobs with status "queued". For at most {max_documents} jobs: call
    get_generation_context with the job_id, write the tailored CV and cover letter body, call
-   draft_application, fix any reported problems, then call generate_application with the draft_id and confirm
-   (it sends each application to Discord).
-4. Only if a generate_application reported a delivery_error: start run_pipeline_phase with phase "deliver",
-   confirm it, and wait for it to finish.
-5. Report: jobs scraped, pre-filtered, scored, queued, documents generated and delivered, and anything that failed.
+   draft_application, fix any reported problems, then call generate_application with the draft_id and confirm.
+4. If you generated any application: start run_pipeline_phase with phase "deliver" once, confirm it, and wait for it
+   to finish. It announces them all in one Discord message.
+5. Report: jobs scraped, pre-filtered, scored, queued, applications generated, and anything that failed.
    Also list the unregistered_folders from get_stats, if any, so I can register them. Do not register them yourself.
    If ApplAI returns an error you cannot fix, stop and report it.
 
