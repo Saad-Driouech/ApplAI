@@ -13,6 +13,12 @@ def test_routes_require_login(client, method, path):  # noqa: F811
     assert getattr(client, method)(path).status_code == 401
 
 
+def test_page_is_public_and_loads_nothing_from_other_sites(client):  # noqa: F811
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "https://" not in page.text and "http://" not in page.text
+
+
 class TestLogin:
     def test_cookie_replaces_the_key(self, client):  # noqa: F811
         resp = client.post("/login", json={"key": "test-key"})
