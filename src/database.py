@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS applications (
     discord_msg_id TEXT,                       -- Discord message ID for the review gate
     user_decision   TEXT,                      -- NULL | "approved" | "rejected" | "gone" (posting closed)
     decision_at     TEXT,
-    notion_page_id  TEXT,
+    notion_page_id  TEXT,                      -- unused since Notion was removed
     notes           TEXT
 );
 
@@ -669,17 +669,15 @@ def record_user_decision(
     conn: sqlite3.Connection,
     app_id: str,
     decision: str,          # "approved" | "rejected" | "gone"
-    notion_page_id: Optional[str] = None,
 ) -> bool:
     """Atomically record a decision if none exists. Returns True only for the first caller."""
     cursor = conn.execute(
         """
         UPDATE applications
-        SET user_decision = ?, decision_at = ?,
-            notion_page_id = COALESCE(?, notion_page_id)
+        SET user_decision = ?, decision_at = ?
         WHERE id = ? AND user_decision IS NULL
         """,
-        (decision, _now(), notion_page_id, app_id),
+        (decision, _now(), app_id),
     )
     return cursor.rowcount > 0
 

@@ -38,14 +38,7 @@ class DiscordConfig:
     bot_token: str
     channel_id: str
     public_key: str = ""   # from Discord Developer Portal → General Information
-    allowed_user_ids: frozenset = frozenset()   # empty = anyone in the channel may decide
-
-
-@dataclass(frozen=True)
-class NotionConfig:
-    api_token: str
-    job_tracker_db_id: str
-    feedback_log_db_id: str = ""   # optional — only needed for Phase 6 feedback loop
+    allowed_user_ids: frozenset = frozenset()   # empty = anyone in the channel may rescue jobs
 
 
 @dataclass(frozen=True)
@@ -91,7 +84,6 @@ class AppConfig:
     gemini: GeminiConfig
     groq: GroqConfig
     discord: DiscordConfig
-    notion: NotionConfig
     anthropic: AnthropicConfig
     ollama: OllamaConfig
     adzuna: AdzunaConfig
@@ -154,12 +146,6 @@ def load() -> AppConfig:
         ),
     )
 
-    notion = NotionConfig(
-        api_token=_require("NOTION_API_TOKEN"),
-        job_tracker_db_id=_require("NOTION_JOB_TRACKER_DB_ID"),
-        feedback_log_db_id=_optional("NOTION_FEEDBACK_LOG_DB_ID", ""),
-    )
-
     anthropic = AnthropicConfig(
         api_key=_optional("ANTHROPIC_API_KEY"),
         model=_optional("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
@@ -215,7 +201,6 @@ def load() -> AppConfig:
         gemini=gemini,
         groq=groq,
         discord=discord,
-        notion=notion,
         anthropic=anthropic,
         ollama=ollama,
         adzuna=adzuna,

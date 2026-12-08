@@ -11,9 +11,6 @@ def _patch_env(monkeypatch, overrides: dict):
         "ANTHROPIC_API_KEY": "anthropic-key",
         "DISCORD_BOT_TOKEN": "Bot.abc123",
         "DISCORD_CHANNEL_ID": "123456789",
-        "NOTION_API_TOKEN": "notion-token",
-        "NOTION_JOB_TRACKER_DB_ID": "db1",
-        "NOTION_FEEDBACK_LOG_DB_ID": "db2",
     }
     required.update(overrides)
     for k, v in required.items():

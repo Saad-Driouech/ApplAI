@@ -24,9 +24,6 @@ anthropic>=0.40.0,<1.0.0           # Anthropic API (Tier 2 — CV + cover letter
 # ── Discord ──────────────────────────────────────────────────────────────
 # No extra package needed — Discord API is called directly via httpx
 
-# ── Notion ────────────────────────────────────────────────────────────────
-notion-client==2.2.*           # Official Notion API client
-
 # ── Security ─────────────────────────────────────────────────────────────
 cryptography>=50.0.0,<51.0.0      # Ed25519 signature verification for Discord interactions
 
