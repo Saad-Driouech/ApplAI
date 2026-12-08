@@ -129,6 +129,7 @@ from src.matching.scorer import (
     is_excluded_title,
     prefilter_new_jobs,
     prefilter_reason,
+    title_is_relevant,
 )
 from src.pipeline import (
     LLMDisabled,
@@ -576,17 +577,21 @@ def prefilter_jobs():
 
 @app.get("/jobs/to-score", dependencies=_auth, response_model=JobsToScoreResponse)
 def jobs_to_score(limit: int = Query(30, ge=1, le=50)):
-    """Newest 'new' jobs with sanitized descriptions; run POST /jobs/prefilter first."""
+    """
+    'new' jobs with sanitized descriptions: jobs Claude added and AI/ML titles first, then the rest,
+    newest first in each group. Run POST /jobs/prefilter first.
+    """
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
-        rows = [dict(r) for r in db.get_jobs_by_status(conn, "new", limit=limit)]
+        rows = [dict(r) for r in db.get_jobs_by_status(conn, "new", limit=None)]
+    rows.sort(key=lambda r: not (r["source"] == MCP_SOURCE or title_is_relevant(r["title"])))
     jobs = [
         JobToScore(
             id=r["id"], title=r["title"], company=r["company"], location=location_text(r),
             source_url=r["source_url"], posted_at=r["posted_at"],
             description=_clean_description(r["description"])[:3000],
         )
-        for r in rows
+        for r in rows[:limit]
     ]
     return JobsToScoreResponse(count=len(jobs), jobs=jobs)
 

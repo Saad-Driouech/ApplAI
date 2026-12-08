@@ -158,7 +158,7 @@ Claude-authored flow (Claude scores and writes through the MCP server; ApplAI st
 | `POST` | `/jobs/ingest` | Add up to 25 jobs Claude found as `new`; each comes back `inserted`, `duplicate`, `filtered` (resend with `keep`), `needs_text` (URL unreadable) or `rejected` |
 | `GET` | `/scoring/context` | Scoring rubric, profile, learned preferences, threshold and target countries |
 | `POST` | `/jobs/prefilter` | Expire stale jobs, then skip `new` jobs failing the location, title or keyword pre-filter |
-| `GET` | `/jobs/to-score` | `new` jobs with sanitized descriptions (first 3000 characters) |
+| `GET` | `/jobs/to-score` | `new` jobs with sanitized descriptions (first 3000 characters), AI/ML titles first |
 | `POST` | `/jobs/scores` | Store up to 30 scores: `queued` at or above the threshold, `skipped` otherwise |
 | `GET` | `/generation/context` | CV template, CV and cover letter rules, and the profile |
 | `POST` | `/drafts` | Render Claude's CV LaTeX and cover letter body into `.pending/<draft_id>/` and report page counts; the database is untouched |

@@ -207,6 +207,16 @@ class TestScoringFlow:
         assert job["id"] == "j1" and job["location"] == "Berlin, DE"
         assert len(job["description"]) == 3000
 
+    def test_to_score_puts_added_jobs_and_ai_titles_first(self, client, cfg):
+        for day, job_id, title, source in ((1, "old_ai", "AI Engineer", "ats"), (2, "added", "Platform Engineer", "mcp"),
+                                           (3, "new_ai", "Data Scientist", "ats"), (4, "writer", "Content Writer", "ats")):
+            _insert(cfg, job_id, title=title, source=source)
+            with db.get_conn(cfg.paths.db_path) as conn:
+                conn.execute("UPDATE jobs SET scraped_at = ? WHERE id = ?", (f"2026-12-0{day}T08:00:00+00:00", job_id))
+        ids = lambda **params: [j["id"] for j in client.get("/jobs/to-score", params=params, headers=KEY).json()["jobs"]]  # noqa: E731
+        assert ids() == ["new_ai", "added", "old_ai", "writer"]
+        assert ids(limit=2) == ["new_ai", "added"]
+
     def test_scores_apply_threshold(self, client, cfg):
         for job_id in ("high", "low", "ad", "done"):
             _insert(cfg, job_id, status="queued" if job_id == "done" else "new",
