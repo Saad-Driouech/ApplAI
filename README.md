@@ -2,12 +2,12 @@
 
 **Automated job application pipeline for AI/ML/Data Science roles.**
 
-Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and delivers ready-to-apply packages via Discord for human review. You submit manually — the system never logs into anything as you, stores no passwords, and runs no browser automation.
+Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and collects ready-to-apply packages in a private dashboard for human review. You submit manually — the system never logs into anything as you, stores no passwords, and runs no browser automation.
 
 ## Architecture
 
 Two ways to run it:
-- **Claude as the brain (remote).** Claude scores jobs and writes the documents through the [MCP server](mcp_server/README.md), connected to claude.ai as a custom connector. ApplAI does the rest: scraping, dedup, the database, LaTeX compilation and delivery. A Claude Code scheduled task runs the batch twice a day, and everything lives on an always-on host, so it works from any device with no laptop needed. See [`deploy/README.md`](deploy/README.md).
+- **Claude as the brain (remote).** Claude scores jobs and writes the documents through the [MCP server](mcp_server/README.md), connected to claude.ai as a custom connector. ApplAI does the rest: scraping, dedup, the database, LaTeX compilation and the dashboard. A Claude Code scheduled task runs the batch five times a day, and everything lives on an always-on host, so it works from any device with no laptop needed. See [`deploy/README.md`](deploy/README.md).
 - **Standalone (local).** n8n triggers the phases every 12 hours, and ApplAI scores with Gemini and writes with Claude through their APIs. This is the diagram below.
 
 <p align="center">
@@ -27,13 +27,13 @@ Two ways to run it:
 - **LLM-powered scoring** — Gemini 2.5 Flash (free tier) or Groq as Tier 1 scorer; configurable threshold (default 6.0/10)
 - **AI keyword pre-filter** — Jobs without AI/ML keywords in title or description are auto-skipped before LLM scoring, saving API quota
 - **Document generation** — Anthropic API tailors a LaTeX CV and a LaTeX cover letter, both compiled to PDF
-- **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, promoted to `{country}/{company}/{role}/` on approve, deleted on reject
-- **Discord review gate** — Approve/Reject buttons on each application bundle (two PDFs + job link); decisions sync to Notion and database
-- **Notion dashboard** — Tracks every application with status, score, country, and document links
+- **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, moved to `{country}/{company}/{role}/` once you applied, deleted when you dismiss the job
+- **Dashboard** — One page for phone and computer: applications waiting for you (score, reasoning, job link, PDFs) with **Applied**, **Not for me** and **Job gone**, interviews and offers, recent status changes, and every application with its history
+- **Discord notifications** — One message per run with the new applications and a link to the dashboard
 - **Security-first design** — 5-stage JD sanitizer, LaTeX safety checks, Ed25519 Discord signature verification, parameterized SQL
 - **n8n orchestration** — 12-hour cron workflow triggers all pipeline phases via HTTP
 - **Natural writing style** — Strict anti-AI-slop rules in prompts (no em dashes, no "leverage/spearheaded/synergy", direct tone)
-- **Feedback loop** — Learns from your approve/reject decisions: extracts title/country/role preferences and injects them into future scoring prompts
+- **Feedback loop** — Learns from the jobs you apply to and the ones you mark "Not for me" ("Job gone" doesn't count): extracts title/country/role preferences and injects them into future scoring prompts
 - **Skipped jobs digest** — Periodic Discord digest of recently skipped jobs with Rescue buttons to recover false negatives
 - **Keyword filter suggestions** — Analyzes rescued jobs to suggest new keywords for the AI pre-filter
 - **Country-based output** — Documents saved in `{country}/{company}/{role}/` matching your existing job applications folder structure
@@ -50,7 +50,8 @@ Two ways to run it:
 | CV Compilation | pdflatex (texlive) |
 | Cover Letters | pdflatex (texlive) |
 | Database | SQLite |
-| Delivery | Discord Bot API + Notion API |
+| Dashboard | One static HTML page served by FastAPI |
+| Notifications | Discord Bot API |
 | Security | Ed25519 signatures, bleach, JD sanitizer |
 | Container | Docker Compose |
 
@@ -59,7 +60,7 @@ Two ways to run it:
 ### Prerequisites
 
 - Docker and Docker Compose
-- API keys: Google AI (Gemini), Anthropic, Discord bot token, Notion integration
+- API keys: Google AI (Gemini), Anthropic, Discord bot token
 - A LaTeX CV template (`.tex` file) and a LaTeX cover letter template (`.tex` file)
 - A profile summary (`profile_summary.md` in your working directory) — used for both scoring and document generation
 
@@ -87,22 +88,22 @@ chmod +x scripts/verify-setup.sh
 open http://localhost:5678
 ```
 
-The dashboard at http://localhost:8000 asks for the API key once and remembers it in the browser.
+The dashboard at http://localhost:8000 asks for the API key once per browser and then uses a login cookie. On the remote host it is reachable over Tailscale only ([`deploy/`](deploy/README.md)).
 
 ### Discord Setup
 
 1. Create a Discord application at [discord.com/developers](https://discord.com/developers/applications)
 2. Create a bot, copy the token to `DISCORD_BOT_TOKEN`
 3. Copy the application's public key to `DISCORD_PUBLIC_KEY`
-4. Invite the bot to your server with Send Messages + Attach Files permissions
-5. Set the Interactions Endpoint URL to your public URL + `/discord/interactions`
+4. Invite the bot to your server with the Send Messages permission
+5. For the Rescue buttons in the skipped-jobs digest, set the Interactions Endpoint URL to your public URL + `/discord/interactions`
    - On the remote host it's the stable `https://hooks.<your-domain>/discord/interactions`; Caddy exposes only that path ([`deploy/`](deploy/README.md))
    - Locally, use [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) for tunneling:
      ```bash
      cloudflared tunnel --url http://localhost:8000
      ```
-   - Only `/discord/interactions` (signature-verified) and `/health` work without the API key
-6. Optionally set `DISCORD_ALLOWED_USER_IDS` so only you can Approve/Reject
+   - Only `/discord/interactions` (signature-verified), `/health` and the dashboard's login page work without the API key
+6. Optionally set `DISCORD_ALLOWED_USER_IDS` so only you can rescue jobs
 
 ## Configuration
 
@@ -110,7 +111,8 @@ All configuration is via environment variables in `config/.env`. See [`config/.e
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `APPLAI_API_KEY` | Required `X-API-Key` for all API routes except `/health` and the Discord webhook | — |
+| `APPLAI_API_KEY` | Required `X-API-Key` for all API routes except `/health` and the Discord webhook; also the dashboard login | — |
+| `DASHBOARD_URL` | Dashboard address linked in Discord notifications | — (no link) |
 | `GOOGLE_AI_API_KEY`, `ANTHROPIC_API_KEY` | Keys for ApplAI's own scoring and document LLMs. Optional: without them, `/score`, `/generate`, `/jobs/score` and `/jobs/generate` return `503` and Claude does that work through the MCP server | — |
 | `LLM_TIER1_PROVIDER` | Scoring LLM (`gemini`, `groq` or `ollama`) | `gemini` |
 | `DOCUMENT_LLM_PROVIDER` | Document generation LLM (`anthropic` or `groq`) | `anthropic` |
@@ -119,7 +121,7 @@ All configuration is via environment variables in `config/.env`. See [`config/.e
 | `SCORE_BATCH_SIZE` | Max LLM scoring calls per run | `50` |
 | `GENERATE_BATCH_SIZE` | Max document bundles generated per run | `10` |
 | `PREFERENCES_SINCE` | Only decisions on or after this date (`YYYY-MM-DD`) feed the learned scoring preferences | — (all) |
-| `DISCORD_ALLOWED_USER_IDS` | Comma-separated Discord user IDs allowed to decide | anyone |
+| `DISCORD_ALLOWED_USER_IDS` | Comma-separated Discord user IDs allowed to rescue skipped jobs | anyone |
 | `APPLAI_WORKING_DIR` | Directory for job applications and profile files | — |
 | `APPLAI_CV_TEMPLATE` | Path to your LaTeX CV template. Tailored CVs may not have more pages than it; a `% !TEX program = xelatex` line at the top compiles it with XeLaTeX (pdfLaTeX otherwise) | — |
 | `APPLAI_CL_TEMPLATE` | Path to your LaTeX cover letter template | — |
@@ -140,17 +142,28 @@ All configuration is via environment variables in `config/.env`. See [`config/.e
 | `POST` | `/scrape` | Run all active scrapers |
 | `POST` | `/score` | Score new jobs via Tier 1 LLM |
 | `POST` | `/generate` | Generate CV + cover letter for queued jobs |
-| `POST` | `/deliver` | Send ready bundles to Discord + Notion |
+| `POST` | `/deliver` | Announce all ready applications in one Discord message |
 | `POST` | `/digest` | Send skipped jobs digest to Discord for review |
 | `GET` | `/feedback` | Approval stats, threshold recommendation, keyword suggestions |
-| `POST` | `/discord/interactions` | Discord button webhook (Approve/Reject/Rescue) |
+| `POST` | `/discord/interactions` | Discord button webhook (Rescue) |
 | `POST` | `/jobs/score` | Score one job (pasted text or public https URL) without storing it |
-| `POST` | `/jobs/generate` | Generate a bundle for one job (`job_id` or a new job) into `.pending/`; delivery and approval follow the normal flow |
+| `POST` | `/jobs/generate` | Generate a bundle for one job (`job_id` or a new job) into `.pending/`; it then waits in the dashboard |
 | `GET` | `/jobs` | Jobs filtered by `status`, `country`, `company`, `since`, `min_score` |
 | `GET` | `/jobs/duplicates` | Jobs matching a `company` + `title` after dedup normalization |
 | `GET` | `/jobs/{job_id}` | One job with its description and latest application (`?clean=true` applies the prompt-injection filter) |
 
-Claude-authored flow (Claude scores and writes through the MCP server; ApplAI stores, renders and delivers):
+Dashboard:
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/` | The page |
+| `POST` | `/login` | Exchange the API key for a login cookie (HttpOnly, SameSite=Strict) |
+| `GET` | `/dashboard` | Waiting applications, interviews and offers, status changes of the last 7 days, and counts |
+| `POST` | `/applications/{id}/status` | Record a status; the first one also files the generated documents |
+| `POST` | `/applications/{id}/decision` | Dismiss an unsent application: `rejected` (not for me) or `gone` (posting closed) |
+| `GET` | `/applications/{id}/documents/{cv\|cover_letter}` | The PDF, named for uploading (`previous_cv` and `previous_cover_letter`: the version before the last revision) |
+
+Claude-authored flow (Claude scores and writes through the MCP server; ApplAI stores and renders):
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -160,10 +173,10 @@ Claude-authored flow (Claude scores and writes through the MCP server; ApplAI st
 | `POST` | `/jobs/prefilter` | Expire stale jobs, then skip `new` jobs failing the location, title or keyword pre-filter |
 | `GET` | `/jobs/to-score` | `new` jobs with sanitized descriptions (first 3000 characters), AI/ML titles first |
 | `POST` | `/jobs/scores` | Store up to 30 scores: `queued` at or above the threshold, `skipped` otherwise |
-| `GET` | `/generation/context` | CV template, CV and cover letter rules, and the profile |
+| `GET` | `/generation/context` | CV template, CV and cover letter rules, and the profile; with a `job_id` whose application still waits, also its current documents |
 | `POST` | `/drafts` | Render Claude's CV LaTeX and cover letter body into `.pending/<draft_id>/` and report page counts; the database is untouched |
 | `GET` | `/drafts/{draft_id}` | A draft's job, score, page counts and warnings |
-| `POST` | `/drafts/{draft_id}/commit` | Create or queue the job, register the draft as an application, and deliver only that one to Discord and Notion (`?deliver=false` to skip; a failed delivery leaves it `ready`) |
+| `POST` | `/drafts/{draft_id}/commit` | Create or queue the job and register the draft as an application that waits in the dashboard. A draft made with `revise=true` replaces the documents of the application that waits instead, and keeps the replaced ones as `previous_*` |
 
 Company watchlist (public ATS job boards that every scrape reads):
 
@@ -176,15 +189,15 @@ Company watchlist (public ATS job boards that every scrape reads):
 
 To seed the watchlist from your application folders and `src/scrapers/watchlist_suggestions.txt`, run `docker compose exec applai-api python -m src.scrapers.seed_watchlist`. It writes a review file next to the database and changes nothing. Check the guessed boards (a guess can hit a different company with a similar name), set `"watch"` per entry, then run the command again with `--apply <file>`.
 
-All routes except `/health` and `/discord/interactions` require the `X-API-Key` header. A phase that is already running returns `409`. The `/jobs/*`, `/scoring/*`, `/generation/*` and `/drafts/*` routes back the MCP server and use typed request/response models (see `/docs`).
+All routes except `/`, `/login`, `/health` and `/discord/interactions` require the `X-API-Key` header or the login cookie. A phase that is already running returns `409`. The `/jobs/*`, `/scoring/*`, `/generation/*` and `/drafts/*` routes back the MCP server and use typed request/response models (see `/docs`).
 
 ### MCP server
 
-[`mcp_server/`](mcp_server/README.md) lets Claude (Desktop or other MCP clients) do the LLM work: it scores postings and scraped jobs with the pipeline's rubric and writes the CV and cover letter, while ApplAI compiles them and delivers them to Discord. It also lists applications across the pipeline and `job_applications/`, and runs phases, with writes behind a human confirmation gate. It runs over stdio for Claude Desktop, or over HTTP as a claude.ai connector with WorkOS sign-in ([`deploy/`](deploy/README.md)).
+[`mcp_server/`](mcp_server/README.md) lets Claude (Desktop or other MCP clients) do the LLM work: it scores postings and scraped jobs with the pipeline's rubric and writes the CV and cover letter, while ApplAI compiles them and shows them in the dashboard. It also lists applications across the pipeline and `job_applications/`, and runs phases, with writes behind a human confirmation gate. It runs over stdio for Claude Desktop, or over HTTP as a claude.ai connector with WorkOS sign-in ([`deploy/`](deploy/README.md)).
 
 ### Job statuses
 
-`new` → `queued` → `generating` → `ready` → `delivered` (sent to Discord) → `approved` / `rejected`.
+`new` → `queued` → `generating` → `ready` → `delivered` (announced on Discord) → `approved` (you applied) / `rejected` (not for you).
 Jobs leave the flow as `skipped` (with a `skip_reason`: `keyword_filter`, `title_filter`, `location`, `low_score`, `not_a_job`, `duplicate`, `expired`) or `failed` after 3 failed attempts (see `last_error`).
 
 ## Project Structure
@@ -230,9 +243,13 @@ applai/
 │   ├── documents/
 │   │   ├── cv_generator.py     # LaTeX CV → PDF
 │   │   └── cover_letter.py     # LaTeX cover letter → PDF
+│   ├── static/
+│   │   └── index.html          # Dashboard
+│   ├── applications/
+│   │   ├── decisions.py        # Applied / not for me / job gone, and what happens to the documents
+│   │   └── folders.py          # Application folders in job_applications/
 │   ├── delivery/
-│   │   ├── discord_bot.py      # Discord delivery + digest + buttons
-│   │   └── notion_tracker.py   # Notion page management
+│   │   └── discord_bot.py      # Discord notifications + skipped-jobs digest
 │   ├── feedback/
 │   │   ├── analyzer.py         # Threshold recommendation from decisions
 │   │   └── preferences.py      # Preference learning + keyword suggestions
@@ -262,7 +279,8 @@ applai/
 
 - **No auto-submission** — System prepares everything; you click submit
 - **JD sanitization** — 5-stage pipeline strips prompt injection, hidden Unicode, and LaTeX exploits before any LLM sees the text
-- **API key** — All pipeline and data routes require `X-API-Key` (constant-time compare, fails closed when unset)
+- **API key** — All pipeline and data routes require `X-API-Key` (constant-time compare, fails closed when unset) or the dashboard's login cookie, which doesn't contain the key
+- **Dashboard** — Loads nothing from other sites, escapes all job text, and serves only PDFs inside the working directory
 - **LaTeX safety** — Generated `.tex` files scanned for file-I/O and code-execution primitives, then compiled by a sandboxed pdflatex (paranoid file access, no secrets in its environment, `--no-shell-escape`)
 - **Discord verification** — Ed25519 signature verification, a 5-minute replay window, and an optional user allowlist
 - **Unprivileged containers** — The API runs as a non-root user with all capabilities dropped
@@ -277,9 +295,8 @@ applai/
 - [x] LLM scoring (Gemini Flash, Groq)
 - [x] CV generation (LaTeX → PDF via Anthropic API)
 - [x] Cover letter generation (LaTeX → PDF via Anthropic API)
-- [x] Discord delivery with Approve/Reject buttons
-- [x] Discord interactions endpoint (Ed25519 verified)
-- [x] Notion tracking dashboard
+- [x] Dashboard to decide on and track applications
+- [x] Discord notifications and interactions endpoint (Ed25519 verified)
 - [x] n8n 12h cron workflow
 - [x] End-to-end pipeline tested
 - [x] AI keyword pre-filter (saves LLM quota)
@@ -297,5 +314,5 @@ applai/
 | Gemini 2.5 Flash (scoring) | Free tier (1,000 req/day) |
 | Anthropic API (documents) | ~$0.02–0.05 per CV+cover letter pair |
 | n8n (orchestration) | Free (self-hosted) |
-| Discord + Notion | Free |
+| Discord | Free |
 | **Total** | **~$0–15/month** depending on volume |

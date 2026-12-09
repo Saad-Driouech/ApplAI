@@ -18,7 +18,7 @@ Optional, on your computer:
 |---|---|
 | `caddy` | 80 and 443 (tcp + udp) to the internet. Only `mcp.` and `hooks.` are served. |
 | `mcp` | Nothing; Caddy reaches it on the compose network. Runs with `CONFIRMATION_MODE=token`. |
-| `applai-api` | `127.0.0.1:8000`, shared to the tailnet with `tailscale serve` for the optional stdio server on your computer. |
+| `applai-api` | `127.0.0.1:8000`, shared to the tailnet with `tailscale serve`: the dashboard (HTTPS on 8443) and the optional stdio server on your computer. |
 | `syncthing` | Sync port on the Tailscale IP only; GUI on `127.0.0.1:8384`. |
 | `n8n` | Not started (compose profile `n8n`). It stays in the local setup on your computer for rollback. |
 
@@ -93,7 +93,7 @@ On the server, edit `config/.env`:
 - `APPLAI_WORKING_DIR=/srv/applai/job_applications` and `APPLAI_LOGS_DIR=/srv/applai/job_applications/logs`
 - `APPLAI_CV_TEMPLATE=/mnt/job_applications/resumes/tex/applai/Saad_Driouech_CV_template.tex` and `APPLAI_CL_TEMPLATE` as in the local setup (container paths)
 - `GOOGLE_AI_API_KEY=` and `ANTHROPIC_API_KEY=` empty: Claude does the LLM work, and ApplAI's own `score`/`generate` phases are disabled
-- add `TAILSCALE_IP=<the 100.x address>`
+- add `TAILSCALE_IP=<the 100.x address>` and `DASHBOARD_URL=https://<server>.<tailnet>.ts.net:8443` (section 12)
 
 Edit `mcp_server/.env`: keep `APPLAI_API_KEY`, and add `MCP_PUBLIC_URL=https://mcp.saaddriouech.com`, `AUTHKIT_ISSUER=https://<authkit-domain>` and `ALLOWED_USER_ID=user_…`. Compose sets the API URL, folder path and confirmation mode.
 
@@ -198,8 +198,22 @@ docker compose -f docker-compose.yml -f docker-compose.remote.yml up -d caddy
 
 Then use the connector from a Claude client and run the scheduled task once. If either now gets 403, remove the line and run the same `up -d caddy` again.
 
+## 12. Dashboard
+
+The dashboard is served over Tailscale only, with HTTPS on port 8443 (Caddy uses 443).
+
+1. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates. The server's `ts.net` name then appears in public certificate logs; the page stays private.
+2. On the server:
+   ```bash
+   sudo tailscale serve --bg --https=8443 http://127.0.0.1:8000
+   tailscale serve status          # must say "tailnet only"; never use `tailscale funnel`
+   ```
+3. Install Tailscale on your phone and sign in with the same account.
+4. Open `https://<server>.<tailnet>.ts.net:8443` on each device and enter `APPLAI_API_KEY` once. A new key logs every device out.
+
 ## Checks
 
+- The dashboard opens on your phone over mobile data with Tailscale on, and doesn't with it off.
 - `https://saaddriouech.com` and `www` are unchanged.
 - `curl https://mcp.saaddriouech.com/healthz` returns 200, and `http://` redirects to `https://`.
 - `curl -X POST https://mcp.saaddriouech.com/mcp` returns 401 with `resource_metadata` in `WWW-Authenticate`.
@@ -209,7 +223,7 @@ Then use the connector from a Claude client and run the scheduled task once. If 
 - `curl https://hooks.saaddriouech.com/stats` returns 404.
 - An external port scan shows only 80 and 443, and SSH works only over the tailnet.
 - Sync works both ways. Editing the same file on both sides while one is offline leaves a `.sync-conflict` copy.
-- Discord Approve files the bundle on the server, and it appears on your computer.
+- "Applied" in the dashboard files the documents on the server, and they appear on your computer.
 - With your computer off, the connector works from another device (for example the mobile app on a cellular network).
 - The connector still works after an hour, and after `docker compose ... restart mcp`.
 

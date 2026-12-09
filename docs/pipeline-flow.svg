@@ -61,15 +61,15 @@
   <rect x="260" y="408" width="260" height="26" rx="8" fill="#fdf2f8"/>
   <rect x="260" y="426" width="260" height="8" fill="#fdf2f8"/>
   <text x="280" y="428" fill="#9d174d" font-size="13" font-weight="700">4. POST /deliver</text>
-  <text x="280" y="448" fill="#6b7280" font-size="10">Send bundle to Discord with buttons</text>
-  <text x="280" y="462" fill="#6b7280" font-size="10">Create Notion page (Ready for Review)</text>
+  <text x="280" y="448" fill="#6b7280" font-size="10">One Discord message for all new</text>
+  <text x="280" y="462" fill="#6b7280" font-size="10">applications, linking to the dashboard</text>
 
   <line x1="390" y1="476" x2="390" y2="502" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
 
   <!-- Step 6: Human Decision -->
   <rect x="290" y="504" width="200" height="44" rx="8" fill="white" stroke="#6366f1" stroke-width="2" filter="url(#s)"/>
-  <text x="390" y="522" text-anchor="middle" fill="#4338ca" font-size="12" font-weight="700">You: Approve or Reject</text>
-  <text x="390" y="538" text-anchor="middle" fill="#6b7280" font-size="10">via Discord buttons</text>
+  <text x="390" y="522" text-anchor="middle" fill="#4338ca" font-size="12" font-weight="700">You: apply or dismiss</text>
+  <text x="390" y="538" text-anchor="middle" fill="#6b7280" font-size="10">in the dashboard</text>
 
   <!-- Approve branch -->
   <line x1="340" y1="548" x2="180" y2="578" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arrowGreen)"/>
@@ -79,11 +79,11 @@
   <!-- Reject branch -->
   <line x1="440" y1="548" x2="600" y2="578" stroke="#ef4444" stroke-width="1.5" marker-end="url(#arrowRed)"/>
   <rect x="520" y="562" width="180" height="30" rx="6" fill="#ef4444"/>
-  <text x="610" y="582" text-anchor="middle" fill="white" font-size="11" font-weight="600">Delete pending + Notion</text>
+  <text x="610" y="582" text-anchor="middle" fill="white" font-size="11" font-weight="600">Delete pending documents</text>
 
   <!-- Time annotations -->
   <text x="560" y="160" fill="#a3a3a3" font-size="10" font-style="italic">~5s</text>
   <text x="560" y="256" fill="#a3a3a3" font-size="10" font-style="italic">~3 min (50 jobs)</text>
   <text x="560" y="352" fill="#a3a3a3" font-size="10" font-style="italic">~30s per job</text>
-  <text x="560" y="448" fill="#a3a3a3" font-size="10" font-style="italic">~2s per bundle</text>
+  <text x="560" y="448" fill="#a3a3a3" font-size="10" font-style="italic">~2s</text>
 </svg>
