@@ -109,6 +109,10 @@ def test_missing_file():
 @pytest.mark.parametrize("source,engine", [
     ("% !TEX program = xelatex\n\\documentclass{article}", "xelatex"),
     ("%!TEX TS-program = XeLaTeX\n", "xelatex"),
+    ("%-----\n% ApplAI engine: xelatex\n\\documentclass{article}", "xelatex"),
+    ("%ApplAI Engine:XeLaTeX\n", "xelatex"),
+    ("% ApplAI engine: lualatex\n", "pdflatex"),
+    ("% Uses ApplAI engine: xelatex\n", "pdflatex"),  # only a comment that starts with the marker counts
     ("% !TEX program = pdflatex\n", "pdflatex"),
     ("% !TEX program = lualatex\n", "pdflatex"),  # LuaLaTeX runs Lua code: never allowed
     ("\\documentclass{article}\n", "pdflatex"),

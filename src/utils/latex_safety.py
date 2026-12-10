@@ -40,7 +40,9 @@ DANGEROUS_PATTERNS = [
 ]
 
 LATEX_ENGINES = ("pdflatex", "xelatex")  # never LuaLaTeX: it runs Lua code
-_ENGINE_COMMENT = re.compile(r"^%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*([A-Za-z]+)", re.IGNORECASE | re.MULTILINE)
+# '% ApplAI engine: xelatex' is for templates also built in an editor that must not see a '% !TEX program' line
+_ENGINE_COMMENT = re.compile(r"^%\s*(?:!\s*TEX\s+(?:TS-)?program\s*=|ApplAI\s+engine\s*:)\s*([A-Za-z]+)",
+                             re.IGNORECASE | re.MULTILINE)
 _PAGES = re.compile(r"Output written on .*?\((\d+) pages?\b")
 
 _COMPILED_PATTERNS = [(re.compile(p), desc) for p, desc in DANGEROUS_PATTERNS]
@@ -109,7 +111,10 @@ def _sandbox_env() -> dict[str, str]:
 
 
 def template_engine(tex_source: str) -> str:
-    """Engine named by a '% !TEX program = xelatex' comment at the top of a template; pdflatex otherwise."""
+    """
+    Engine named at the top of a template by '% ApplAI engine: xelatex' or '% !TEX program = xelatex';
+    pdflatex otherwise.
+    """
     match = _ENGINE_COMMENT.search(tex_source[:2000])
     engine = match.group(1).lower() if match else "pdflatex"
     if engine not in LATEX_ENGINES:

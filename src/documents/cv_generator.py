@@ -89,7 +89,7 @@ class CVGenerator:
     Generates a tailored PDF CV for a specific job, written by the Anthropic API or by Claude.
 
     Args:
-        template_path: Path to the base .tex CV file. A '% !TEX program = xelatex' line selects XeLaTeX.
+        template_path: Path to the base .tex CV file. A '% ApplAI engine: xelatex' (or '% !TEX program = xelatex') line selects XeLaTeX.
         output_dir:    Directory where per-job folders will be created.
         profile_path:  Path to profile_summary.md — read fresh on every call.
         pdflatex_bin:  Path to the pdflatex binary.
