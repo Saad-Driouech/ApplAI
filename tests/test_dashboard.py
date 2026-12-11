@@ -8,6 +8,7 @@ from tests.test_sent_and_dismissed import app_id, client, waiting_application  #
 
 @pytest.mark.parametrize("method,path", [
     ("get", "/dashboard"), ("post", "/applications/a1/decision"), ("get", "/applications/a1/documents/cv"),
+    ("get", "/applications/a1/documents/cv/Jane_Doe_Acme_CV.pdf"),
 ])
 def test_routes_require_login(client, method, path):  # noqa: F811
     assert getattr(client, method)(path).status_code == 401
@@ -93,6 +94,13 @@ class TestDocuments:
             assert resp.headers["content-disposition"] == 'inline; filename="Jane_Doe_Acme_Cover_Letter.pdf"'
             assert resp.headers["cache-control"] == "no-store"
             client.post(f"/applications/{app_id}/status", json={"status": "applied"}, headers=KEY)
+
+    def test_link_ends_in_the_upload_name(self, client, app_id):  # noqa: F811
+        # Phone browsers save an inline PDF under the last part of its URL
+        resp = client.get(f"/applications/{app_id}/documents/cv", headers=KEY, follow_redirects=False)
+        assert resp.status_code == 307 and resp.headers["cache-control"] == "no-store"
+        assert resp.headers["location"] == f"/applications/{app_id}/documents/cv/Jane_Doe_Acme_CV.pdf"
+        assert client.get(resp.headers["location"], headers=KEY).text == "cv.pdf"
 
     def test_only_pdfs_inside_the_working_dir(self, client, cfg, app_id, tmp_path_factory):  # noqa: F811
         outside = tmp_path_factory.mktemp("outside") / "cv.pdf"

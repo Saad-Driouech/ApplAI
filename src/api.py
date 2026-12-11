@@ -67,9 +67,10 @@ from pathlib import Path
 from datetime import datetime
 from threading import Lock
 from typing import Literal, Optional
+from urllib.parse import quote
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 import src.drafts as drafts
 import src.logger as logger_module
@@ -1113,11 +1114,12 @@ def dismiss_application(application_id: str, req: DecisionRequest):
         raise HTTPException(status_code=409, detail=str(exc))
 
 
-@app.get("/applications/{application_id}/documents/{kind}", dependencies=_auth, response_class=FileResponse)
-def application_document(
-    application_id: str, kind: Literal["cv", "cover_letter", "previous_cv", "previous_cover_letter"],
-):
-    """The application's PDF, named for uploading; previous_* is the version before the last revision."""
+DocumentKind = Literal["cv", "cover_letter", "previous_cv", "previous_cover_letter"]
+_NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _document(application_id: str, kind: str) -> tuple[Path, str]:
+    """The PDF's path and its upload name; previous_* is the version before the last revision."""
     cfg = _get_cfg()
     with db.get_conn(cfg.paths.db_path) as conn:
         row = db.get_application(conn, application_id)
@@ -1130,9 +1132,24 @@ def application_document(
         raise HTTPException(status_code=404, detail="Document not found")
     name = final_filenames(os.environ.get("CANDIDATE_NAME", "Candidate"), row["company"])[
         "cv_pdf" if document == "cv" else "cl_pdf"]
-    return FileResponse(path, media_type="application/pdf", content_disposition_type="inline",
-                        filename=f"Previous_{name}" if kind != document else name,
-                        headers={"Cache-Control": "no-store"})
+    return path, f"Previous_{name}" if kind != document else name
+
+
+@app.get("/applications/{application_id}/documents/{kind}", dependencies=_auth, status_code=307)
+def application_document_link(application_id: str, kind: DocumentKind):
+    """Redirect to a URL ending in the upload name: phone browsers save PDFs under the URL's last part."""
+    _, name = _document(application_id, kind)
+    return RedirectResponse(f"/applications/{quote(application_id, safe='')}/documents/{kind}/{quote(name)}",
+                            status_code=307, headers=_NO_STORE)
+
+
+@app.get("/applications/{application_id}/documents/{kind}/{filename}", dependencies=_auth,
+         response_class=FileResponse)
+def application_document(application_id: str, kind: DocumentKind, filename: str):
+    """The PDF itself; the file name in the URL is only for the browser."""
+    path, name = _document(application_id, kind)
+    return FileResponse(path, media_type="application/pdf", content_disposition_type="inline", filename=name,
+                        headers=_NO_STORE)
 
 
 # ── Company watchlist ─────────────────────────────────────────────────────
