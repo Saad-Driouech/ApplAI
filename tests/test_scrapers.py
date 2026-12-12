@@ -129,18 +129,21 @@ class TestArbeitnowMapItem:
             "location": "Berlin",
             "description": "Build ML pipelines.",
             "created_at": 1700000000,
+            "url": "https://www.arbeitnow.fr/jobs/companies/acmegmbh/ml-engineer-acme-123",
         }
         result = scraper._map_item(item)
         assert result["external_id"] == "ml-engineer-acme-123"
         assert result["title"] == "ML Engineer"
         assert result["company"] == "Acme GmbH"
         assert result["country"] == "DE"
-        assert "arbeitnow.com" in result["source_url"]
+        assert result["source_url"] == item["url"]
 
-    def test_missing_slug_raises(self):
+    def test_missing_slug_or_url_raises(self):
         scraper = self._scraper()
         with pytest.raises(ValueError):
-            scraper._map_item({"title": "Engineer", "company_name": "Co"})
+            scraper._map_item({"title": "Engineer", "company_name": "Co", "url": "https://www.arbeitnow.com/x"})
+        with pytest.raises(ValueError):
+            scraper._map_item({"slug": "engineer-1", "company_name": "Co"})
 
 
 # ── Adzuna ────────────────────────────────────────────────────────────────
@@ -224,7 +227,8 @@ def test_names_country(location, code, expected):
 def test_arbeitnow_posted_at_is_iso():
     from src.scrapers.arbeitnow import ArbeitnowScraper, _iso_from_epoch
 
-    item = {"slug": "ml-eng", "title": "ML Engineer", "company_name": "Acme", "location": "Berlin", "created_at": 1774341045}
+    item = {"slug": "ml-eng", "title": "ML Engineer", "company_name": "Acme", "location": "Berlin", "created_at": 1774341045,
+            "url": "https://www.arbeitnow.com/jobs/companies/acme/ml-eng"}
     assert ArbeitnowScraper.__new__(ArbeitnowScraper)._map_item(item)["posted_at"] == "2026-03-24T08:30:45+00:00"
     assert _iso_from_epoch(None) == ""
 
@@ -232,7 +236,8 @@ def test_arbeitnow_posted_at_is_iso():
 def test_arbeitnow_paginates_and_dedupes(monkeypatch):
     scraper = ArbeitnowScraper.__new__(ArbeitnowScraper)
     scraper._max_pages = 3
-    item = lambda slug: {"slug": slug, "title": "ML Engineer", "company_name": "Acme", "location": "Berlin"}
+    item = lambda slug: {"slug": slug, "title": "ML Engineer", "company_name": "Acme", "location": "Berlin",
+                         "url": f"https://www.arbeitnow.com/jobs/companies/acme/{slug}"}
     pages = {
         1: {"data": [item("a"), item("b")], "links": {"next": "page=2"}},
         2: {"data": [item("b"), item("c")], "links": {"next": None}},

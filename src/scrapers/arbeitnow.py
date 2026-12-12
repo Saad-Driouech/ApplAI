@@ -68,11 +68,10 @@ class ArbeitnowScraper(BaseScraper):
         return list(results.values())
 
     def _map_item(self, item: dict) -> dict[str, Any]:
-        slug = item.get("slug", "")
-        if not slug:
-            raise ValueError("Missing slug")
-
-        url = f"https://www.arbeitnow.com/jobs/{slug}"
+        # The API's url is the only working link: jobs live on one of several Arbeitnow sites
+        slug, url = item.get("slug", ""), item.get("url", "")
+        if not slug or not url:
+            raise ValueError("Missing slug or url")
 
         return {
             "external_id": slug,
