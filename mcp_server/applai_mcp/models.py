@@ -15,7 +15,8 @@ Country = Annotated[str, Field(pattern=r"^(?:[A-Za-z]{2}|REMOTE|remote)$",
                                description="ISO 3166-1 alpha-2 code (DE, AE, CH...) or REMOTE")]
 JdText = Annotated[str, Field(min_length=50, max_length=50_000, description="Full job description text")]
 JobUrl = Annotated[str, Field(pattern=r"^https://", max_length=2000,
-                              description="Public https URL of the posting (LinkedIn job links work until LinkedIn "
+                              description="Public https URL of the posting, shown as its link in the dashboard. "
+                                          "Fetched only without jd_text (LinkedIn job links work until LinkedIn "
                                           "rate-limits; other login-walled pages fail)")]
 Company = Annotated[str, Field(min_length=1, max_length=150, description="Company name")]
 Title = Annotated[str, Field(min_length=1, max_length=200, description="Job title")]

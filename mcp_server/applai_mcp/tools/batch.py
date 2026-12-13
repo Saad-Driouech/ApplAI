@@ -28,7 +28,8 @@ def register(server: MCPServer) -> None:
     ) -> JobsAdded:
         """
         Add jobs you found (pasted by the user, from web search, or from job alert emails) to the pipeline
-        as 'new', to be scored like scraped jobs. Each job is fetched (url) or taken as text (jd_text),
+        as 'new', to be scored like scraped jobs. Each job is taken as text (jd_text, with url as its link)
+        or fetched (url alone),
         checked for duplicates and run through the location, title and AI-keyword pre-filters. A URL that
         cannot be read (LinkedIn rate limits, login walls) comes back as needs_text.
         """

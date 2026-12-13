@@ -29,14 +29,17 @@ def register(server: MCPServer) -> None:
     @server.prompt(title="Apply to a job")
     def apply_to_job(posting: str) -> str:
         """Score a pasted job description or https URL and, if I agree, write and generate the application."""
-        source = "url" if posting.strip().startswith("https://") else "jd_text"
+        is_url = posting.strip().startswith("https://")
+        source = "url" if is_url else "jd_text"
+        fallback = (" If ApplAI cannot read the page, read it yourself and pass its text as jd_text together with "
+                    "the url; keep passing both from then on.") if is_url else ""
         return f"""\
 I am considering this job:
 
 {posting.strip()}
 
 1. Call the ApplAI tool get_scoring_context with {source} set to the posting above (add title, company and
-   country if the tool says it cannot find them).
+   country if the tool says it cannot find them).{fallback}
 2. Score it yourself from 0 to 10 with the rubric, my profile and the learned preferences it returns, and decide
    whether it is a real vacancy.
 3. Show me the score with your reasoning, the must-haves I meet, the gaps, any blocker, pipeline duplicates and

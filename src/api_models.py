@@ -11,10 +11,11 @@ COUNTRY_PATTERN = r"^(?:[A-Z]{2}|REMOTE)$"
 
 
 class JobInput(BaseModel):
-    """A job given either as pasted description text or as a public https URL."""
+    """A job given as description text, a public https URL to fetch, or text plus its URL as the posting link."""
 
     description: str = Field("", max_length=50_000, description="Job description text")
-    url: Optional[str] = Field(None, max_length=2000, description="Public https URL of the posting")
+    url: Optional[str] = Field(None, max_length=2000,
+                               description="Public https URL of the posting; fetched only when no description is given")
     title: str = Field("", max_length=200)
     company: str = Field("", max_length=150)
     country: str = Field("", max_length=10, description="ISO 3166-1 alpha-2 code or REMOTE")
@@ -26,10 +27,15 @@ class JobInput(BaseModel):
         return v.strip().upper()
 
     @model_validator(mode="after")
-    def _description_xor_url(self) -> "JobInput":
-        if bool(self.description.strip()) == bool(self.url):
-            raise ValueError("Provide exactly one of 'description' or 'url'")
+    def _description_or_url(self) -> "JobInput":
+        if not (self.description.strip() or self.url):
+            raise ValueError("Provide 'description', 'url' or both")
         return self
+
+    @property
+    def fetches(self) -> bool:
+        """True when the posting must be fetched from url."""
+        return not self.description.strip()
 
 
 class IngestItem(JobInput):

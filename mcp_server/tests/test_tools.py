@@ -56,8 +56,7 @@ class TestScoringContext:
         assert out["job"]["description"] == JD and out["posting"] is None
         assert fake_api.calls("GET /applications/similar")[0].url.params["company"] == "SAP"
 
-    @pytest.mark.parametrize("args", [{}, {"jd_text": JD, "url": "https://jobs.example.com/1"},
-                                      {"jd_text": JD, "job_id": "j1"}])
+    @pytest.mark.parametrize("args", [{}, {"jd_text": JD, "job_id": "j1"}])
     async def test_requires_exactly_one_source(self, make_client, args):
         async with make_client() as client:
             assert "exactly one" in await call_error(client, "get_scoring_context", args)
@@ -351,6 +350,15 @@ class TestDraftApplication:
         sent = body(fake_api.calls("POST /drafts")[0])
         assert sent["job"] == {"description": JD, "title": "AI Engineer", "company": "Acme", "country": "DE"}
         assert sent["score"] == {"score": 7.5, "reasoning": "fit", "is_job_posting": True, "scored_by": "claude-opus"}
+
+    async def test_text_with_url_sends_both(self, make_client, fake_api):
+        fake_api.routes["POST /drafts"] = draft(job_id=None)
+        args = {"jd_text": JD, "url": "https://jobs.example.com/1", "title": "AI Engineer", "company": "Acme",
+                "country": "DE", "cv_tex": CV_TEX, "cover_letter_body": BODY}
+        async with make_client() as client:
+            await call(client, "draft_application", args)
+        job = body(fake_api.calls("POST /drafts")[0])["job"]
+        assert (job["description"], job["url"]) == (JD, "https://jobs.example.com/1")
 
     async def test_warnings_ask_for_a_fix(self, make_client, fake_api):
         fake_api.routes["POST /drafts"] = draft(cv_pages=2, warnings=["CV is 2 pages; it must fit on one page"])

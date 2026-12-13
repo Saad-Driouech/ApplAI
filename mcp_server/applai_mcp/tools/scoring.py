@@ -29,8 +29,8 @@ SAME_ROLE_SIMILARITY = 0.6
 
 def job_payload(jd_text: Optional[str], url: Optional[str], title: Optional[str], company: Optional[str],
                 country: Optional[str], city: Optional[str] = None) -> dict:
-    if bool(jd_text) == bool(url):
-        raise ToolError("Provide exactly one of jd_text or url")
+    if not (jd_text or url):
+        raise ToolError("Provide jd_text, url or both")
     payload = {"description": jd_text or "", "url": url, "title": title or "", "company": company or "",
                "country": (country or "").upper(), "city": city or ""}
     return {k: v for k, v in payload.items() if v}
@@ -61,11 +61,11 @@ def register(server: MCPServer) -> None:
         """
         Everything needed to score a job against the candidate profile yourself: the sanitized posting,
         the scoring rubric, the profile, learned preferences and the threshold, plus pipeline duplicates
-        and the user's applications to the same company. Give one of: the pasted job description (jd_text), a public
-        https URL, or a pipeline job_id. Nothing is stored.
+        and the user's applications to the same company. Give a pipeline job_id, or a posting as a public
+        https url, its text (jd_text), or both (the text is used, not fetched). Nothing is stored.
         """
-        if sum(bool(v) for v in (jd_text, url, job_id)) != 1:
-            raise ToolError("Provide exactly one of jd_text, url or job_id")
+        if bool(job_id) == bool(jd_text or url):
+            raise ToolError("Provide exactly one of job_id or a posting (jd_text, url or both)")
         s = state(ctx)
         posting = job = None
         if job_id:

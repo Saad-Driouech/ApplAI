@@ -156,14 +156,15 @@ def register(server: MCPServer) -> None:
     ) -> DraftResult:
         """
         Compile your tailored CV LaTeX and cover letter body into PDFs as a draft, and report page counts
-        and problems to fix. Give an existing job_id, or a new posting as jd_text or url (title, company
-        and country are required, either passed or found on the page). Pass score when the job has none
-        yet (always for a new posting). Nothing is registered or sent until generate_application.
+        and problems to fix. Give an existing job_id, or a new posting as jd_text, url or both (title,
+        company and country are required, either passed or found on the page). Whenever you know the
+        posting's link, pass it as url, also with jd_text: the dashboard links to it. Pass score when the
+        job has none yet (always for a new posting). Nothing is registered or sent until generate_application.
         Only when the user asks you to change an application that waits in the dashboard: pass its job_id,
         both documents and revise=true.
         """
-        if sum(bool(v) for v in (jd_text, url, job_id)) != 1:
-            raise ToolError("Provide exactly one of jd_text, url or job_id")
+        if bool(job_id) == bool(jd_text or url):
+            raise ToolError("Provide exactly one of job_id or a posting (jd_text, url or both)")
         if revise and not job_id:
             raise ToolError("revise needs the job_id of the waiting application")
         payload: dict = {"cv_tex": cv_tex, "cover_letter_body": cover_letter_body, "cv_template": cv_template,

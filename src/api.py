@@ -328,10 +328,13 @@ class JobBlocked(ValueError):
 
 def _resolve_posting(req: JobInput) -> tuple[dict, list[str]]:
     """
-    Sanitized job dict from pasted text or a fetched URL (explicit fields override fetched ones),
-    plus the JD sanitizer flags. Raises JobFetchError or JobBlocked.
+    Sanitized job dict from pasted text (with url kept as the posting link) or a fetched URL
+    (explicit fields override fetched ones), plus the JD sanitizer flags. Raises JobFetchError or JobBlocked.
     """
-    raw = fetch_job_posting(req.url) if req.url else {"description": req.description}
+    if req.fetches:
+        raw = fetch_job_posting(req.url)
+    else:
+        raw = {"description": req.description, "source_url": req.url or ""}
     for field in ("title", "company", "city", "country"):
         if getattr(req, field):
             raw[field] = getattr(req, field)
@@ -479,7 +482,7 @@ def _queue_new(cfg, req: JobInput) -> dict:
 def _ingest_one(cfg, index: int, item: IngestItem, skip_linkedin: bool) -> IngestOutcome:
     from src.scrapers.base import _job_id
 
-    if skip_linkedin and item.url and linkedin_job_id(item.url):
+    if skip_linkedin and item.fetches and linkedin_job_id(item.url):
         return IngestOutcome(index=index, status="needs_text", title=item.title, company=item.company,
                              reason="Not tried: LinkedIn refused an earlier job in this batch (likely rate-limited); "
                                     "find the employer's own posting or paste the job description text")

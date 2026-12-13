@@ -102,9 +102,15 @@ class TestScore:
         with db.get_conn(cfg.paths.db_path) as conn:
             assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
 
-    @pytest.mark.parametrize("payload", [{}, {"description": JD, "url": "https://example.com/job"}])
-    def test_requires_exactly_one_of_text_or_url(self, client, payload):
-        assert client.post("/jobs/score", json=payload, headers=KEY).status_code == 422
+    def test_requires_text_or_url(self, client):
+        assert client.post("/jobs/score", json={}, headers=KEY).status_code == 422
+
+    def test_text_with_url_keeps_link_without_fetching(self, client, monkeypatch):
+        fetch = mock.Mock()
+        monkeypatch.setattr(api, "fetch_job_posting", fetch)
+        resp = client.post("/jobs/score", json={**NEW_JOB, "url": "https://jobs.example.com/1"}, headers=KEY)
+        assert resp.json()["job"]["source_url"] == "https://jobs.example.com/1"
+        fetch.assert_not_called()
 
     def test_url_fields_overridden_by_explicit_ones(self, client, monkeypatch):
         fetched = {"title": "Engineer", "company": "Fetched Co", "city": "Berlin", "country": "DE",
