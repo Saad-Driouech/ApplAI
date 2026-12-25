@@ -93,6 +93,31 @@ class TestScoringOutcomes:
             row = conn.execute("SELECT status, skip_reason FROM jobs WHERE id = 'j1'").fetchone()
         assert tuple(row) == ("skipped", "title_filter")
 
+    @pytest.mark.parametrize("score,status,skip_reason", [
+        (7.0, "queued", None), (6.5, "skipped", "german"), (5.0, "skipped", "low_score"),
+    ])
+    def test_german_job_needs_the_german_threshold(self, tmp_path, score, status, skip_reason):
+        path = tmp_path / "t.db"
+        db.init_db(path)
+        with db.get_conn(path) as conn:
+            db.upsert_job(conn, {
+                "id": "j1", "external_id": "e1", "source": "test", "title": "Machine Learning Engineer",
+                "company": "Acme", "country": "DE", "source_url": "https://x",
+                "description": "PyTorch models. Fließende Deutschkenntnisse (C1) und gute Englischkenntnisse.",
+            })
+        reply = f'{{"score": {score}, "reasoning": "fit"}}'
+        Scorer(path, _FakeClient(reply), cv_summary="", score_threshold=6.0, german_threshold=7.0).run()
+        with db.get_conn(path) as conn:
+            row = conn.execute("SELECT status, skip_reason, score, german_level FROM jobs WHERE id = 'j1'").fetchone()
+        assert tuple(row) == (status, skip_reason, score, "C1")
+
+    def test_german_plus_uses_the_normal_threshold(self, db_with_job):
+        with db.get_conn(db_with_job) as conn:
+            conn.execute("UPDATE jobs SET description = 'PyTorch models. German is a plus.' WHERE id = 'j1'")
+        Scorer(db_with_job, _FakeClient('{"score": 6.5, "reasoning": "fit"}'), cv_summary="",
+               score_threshold=6.0, german_threshold=7.0).run()
+        assert _job_row(db_with_job)["status"] == "queued"
+
     def test_non_job_skipped_even_with_high_score(self, db_with_job):
         reply = '{"score": 8, "reasoning": "AI product launch", "is_job_posting": false}'
         stats = Scorer(db_with_job, _FakeClient(reply), cv_summary="").run()
@@ -306,6 +331,12 @@ class TestScorePrompt:
         prompt = build_score_prompt({}, "cv")
         assert "Profile constraints are hard blockers" in prompt
         assert "on-site or hybrid roles in a country where the profile gives no work authorization" in prompt
+
+    def test_german_is_not_a_scoring_blocker(self):
+        from src.matching.gemini_client import build_score_prompt
+        prompt = build_score_prompt({}, "cv")
+        assert "a language other than German" in prompt
+        assert "score the fit as if the posting did not require German" in prompt
 
     def test_prompt_states_location_eligibility_rule(self):
         from src.matching.gemini_client import build_score_prompt

@@ -56,6 +56,8 @@
     .form ul { margin: 6px 0; padding-left: 18px; }
     .form li { margin: 4px 0; }
     .warn { color: var(--warn); }
+    .chip { display: inline-block; margin-top: 8px; padding: 2px 10px; border: 1px solid var(--warn); border-radius: 4px;
+            color: var(--warn); font-size: 14px; font-weight: 600; }
 
     .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
     .row:last-child { border-bottom: 0; }
@@ -202,6 +204,12 @@ function formBlock(app) {
   </div>`;
 }
 
+// 'C1' -> 'German C1 required', 'fluent' -> 'Fluent German required'
+function germanText(level) {
+  return /^C\d$/.test(level) ? `German ${level} required`
+    : `${level.charAt(0).toUpperCase()}${level.slice(1)} German required`;
+}
+
 function waitingCard(app) {
   const posted = age(app.posted_at), written = age(app.generated_at), verb = app.revised ? 'revised' : 'written';
   return `
@@ -212,6 +220,7 @@ function waitingCard(app) {
       </div>
       <p>${list(app.company, app.city || app.country)}</p>
       <p class="soft">${list(posted && `posted ${posted}`, written && `${verb} ${written}`, app.folder_path)}</p>
+      ${app.german_level ? `<span class="chip">${esc(germanText(app.german_level))}</span>` : ''}
       ${app.score_reasoning ? `<p class="why">${esc(app.score_reasoning)}</p>` : ''}
       ${links(app, app.cv_path)}
       ${app.fillable ? formBlock(app) : ''}
@@ -243,6 +252,8 @@ async function fillAndOpen(button) {
 function renderPage(data) {
   waiting = data.waiting;
   const generated = waiting.filter(a => a.generated_at), byHand = waiting.filter(a => !a.generated_at);
+  // Jobs that require fluent or C1+ German had to clear a higher score; they wait in their own group
+  const open = generated.filter(a => !a.german_level), german = generated.filter(a => a.german_level);
 
   const counts = [['waiting', generated.length]].concat(
     Object.entries(STATUS).map(([key, label]) => [label.toLowerCase(), data.counts[key] || 0]).filter(([, n]) => n));
@@ -254,7 +265,9 @@ function renderPage(data) {
   ).join('') || '<p class="soft">None right now.</p>');
 
   $('inbox').innerHTML = '<h2>Waiting for you</h2>'
-    + (generated.map(waitingCard).join('') || '<p class="soft">Nothing to decide.</p>')
+    + (open.map(waitingCard).join('') || `<p class="soft">${german.length ? 'Nothing else to decide.' : 'Nothing to decide.'}</p>`)
+    + (german.length ? `<details><summary>Require German (${german.length})</summary>${
+        german.map(waitingCard).join('')}</details>` : '')
     + (byHand.length ? `<details><summary>Prepared by hand, not sent (${byHand.length})</summary>${
         byHand.map(waitingCard).join('')}</details>` : '');
 

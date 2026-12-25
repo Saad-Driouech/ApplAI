@@ -197,6 +197,7 @@ def phase_score(cfg) -> dict:
         client=scoring_client,
         cv_summary=cv_summary,
         score_threshold=cfg.score_threshold,
+        german_threshold=cfg.german_score_threshold,
         user_preferences=user_preferences,
         fallback_client=fallback_client,
         allowed_countries=cfg.allowed_countries,

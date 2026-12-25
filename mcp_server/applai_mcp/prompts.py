@@ -94,8 +94,10 @@ Run today's ApplAI batch. This request is my approval for the confirmations it n
 2. Score at most {max_scores} jobs in batches of 25: call list_jobs_to_score with limit 25 (or fewer, to stay within
    the maximum), score every job with the rubric, profile and learned preferences it returns (decide is_job_posting
    too) and store the batch in one record_scores call.
-3. Pick the jobs record_scores queued, best score first; if there are fewer than {max_documents}, add older
-   queued jobs from list_jobs with status "queued". For at most {max_documents} jobs: call
+3. Pick the jobs record_scores queued, best score first but jobs with a german_level after all the others; if there
+   are fewer than {max_documents}, add older queued jobs from list_jobs with status "queued", in the same order.
+   Never skip a queued job for its German requirement: ApplAI already held it to a higher score.
+   For at most {max_documents} jobs: call
    get_generation_context with the job_id, write the tailored CV and cover letter body, call
    draft_application, fix any reported problems, then call generate_application with the draft_id and confirm.
    Then call get_form_context with its application_id and, unless the form is unavailable, answer every field

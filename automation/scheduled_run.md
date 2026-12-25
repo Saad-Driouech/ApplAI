@@ -19,8 +19,10 @@ Nothing is sent to a company: every application waits in my dashboard until I de
    from 0 to 10 with the rubric, profile and learned preferences it returns, and decide `is_job_posting`. Store all
    25 scores in one `record_scores` call with `scored_by` set to the model you are running on. Then do a second batch
    of 25.
-3. **Write.** Take the jobs `record_scores` queued, best score first. If there are fewer than 5, add older queued
-   jobs from `list_jobs` with status `queued`. For at most 5 jobs, one after the other:
+3. **Write.** Take the jobs `record_scores` queued, best score first, but jobs with a `german_level` after all the
+   others. If there are fewer than 5, add older queued jobs from `list_jobs` with status `queued`, in the same order.
+   A queued job that requires German is wanted: ApplAI already held it to a higher score, so never skip it for its
+   German requirement. For at most 5 jobs, one after the other:
    1. Start a new subagent on the Opus model for this job only. Give it the `job_id` and the rules below. It calls
       `get_generation_context`, writes the tailored CV (the full LaTeX, based on the template) and the cover letter
       body, and calls `draft_application` with both. If that reports problems, such as a CV longer than the

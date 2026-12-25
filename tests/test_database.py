@@ -334,6 +334,28 @@ class TestRemoteCountryMigration:
             "Remote": "REMOTE", "Remote · Worldwide": "REMOTE", "Berlin": "DE"}
 
 
+class TestGermanLevel:
+    def test_recorded_on_insert(self):
+        conn, _ = _db()
+        job = _sample_job(ext_id="de")
+        job["description"] = "Build LLM agents. Verhandlungssichere Deutschkenntnisse."
+        upsert_job(conn, job)
+        assert conn.execute("SELECT german_level FROM jobs").fetchone()[0] == "business fluent"
+
+    def test_v15_backfills_existing_jobs(self):
+        conn, path = _db()
+        for ext, description in (("c1", "Deutsch auf C1-Niveau"), ("plus", "German is a plus"), ("none", "Python")):
+            job = _sample_job(ext_id=ext)
+            job.update(title=f"Role {ext}", description=description)
+            upsert_job(conn, job)
+        conn.execute("UPDATE jobs SET german_level = NULL")
+        conn.execute("DELETE FROM schema_meta WHERE version >= 15")
+        conn.commit()
+        conn = init_db(path)
+        assert dict(conn.execute("SELECT external_id, german_level FROM jobs").fetchall()) == {
+            "c1": "C1", "plus": None, "none": None}
+
+
 class TestWatchlist:
     def test_v12_creates_the_table_on_an_existing_database(self):
         conn, path = _db()

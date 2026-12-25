@@ -58,6 +58,12 @@ class TestFirstPage:
         assert [w["application_id"] for w in waiting] == [best, app_id]
         assert waiting[0]["score_reasoning"] == "Great fit"
 
+    def test_german_level_shown(self, client, cfg, app_id):  # noqa: F811
+        waiting_application(cfg, "j2", title="AI Engineer", company="Kertos",
+                            description="Build LLM features. Du kommunizierst in fließendem Deutsch (C2).")
+        levels = {w["company"]: w["german_level"] for w in client.get("/dashboard", headers=KEY).json()["waiting"]}
+        assert levels == {"Kertos": "C2", "Acme": None}
+
     def test_active_changes_and_counts(self, client, cfg, app_id):  # noqa: F811
         for status in ("applied", "interviewing"):
             client.post(f"/applications/{app_id}/status", json={"status": status}, headers=KEY)

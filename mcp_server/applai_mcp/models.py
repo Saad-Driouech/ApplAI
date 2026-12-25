@@ -28,6 +28,8 @@ DraftId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[
                                description="Draft id returned by draft_application")]
 CvTemplate = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,50}$",
                                   description="Named CV template from APPLAI_CV_TEMPLATES, e.g. '1page'")]
+_GERMAN_LEVEL = ("German level the posting requires (C2, native, C1, business fluent, fluent, very good); "
+                 "null when German is not required or only a plus")
 ApplicationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$",
                                      description="application_id from list_applications or get_application")]
 AppStatus = Annotated[
@@ -94,6 +96,7 @@ class JobSummary(_ApiModel):
     status: str
     skip_reason: Optional[str] = None
     last_error: Optional[str] = None
+    german_level: Optional[str] = Field(None, description=_GERMAN_LEVEL)
     application_id: Optional[str] = None
     user_decision: Optional[str] = None
     decision_at: Optional[str] = None
@@ -150,7 +153,9 @@ class JobToScore(_ApiModel):
 class ScoreOutcome(_ApiModel):
     job_id: str
     status: Optional[str] = Field(None, description="queued, or skipped (see skip_reason)")
-    skip_reason: Optional[str] = None
+    skip_reason: Optional[str] = Field(
+        None, description="low_score, not_a_job, or german: requires German and below the German threshold")
+    german_level: Optional[str] = Field(None, description=_GERMAN_LEVEL)
     error: Optional[str] = Field(None, description="Why the score was not stored")
 
 

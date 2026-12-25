@@ -686,21 +686,26 @@ def jobs_to_score(limit: int = Query(30, ge=1, le=50)):
 
 @app.post("/jobs/scores", dependencies=_auth, response_model=ScoresResponse)
 def record_scores(req: ScoresRequest):
-    """Store Claude's scores for 'new' jobs: queued at or above the threshold, skipped otherwise."""
+    """
+    Store Claude's scores for 'new' jobs: queued at or above the threshold (the German threshold for jobs that
+    require fluent or C1+ German), skipped otherwise.
+    """
     cfg = _get_cfg()
     results = []
     try:
         with phase_lock(cfg.paths.db_path.parent, "score"):
             for item in req.scores:
                 with db.get_conn(cfg.paths.db_path) as conn:
-                    row = conn.execute("SELECT status FROM jobs WHERE id = ?", (item.job_id,)).fetchone()
+                    row = conn.execute("SELECT status, german_level FROM jobs WHERE id = ?", (item.job_id,)).fetchone()
                     if row is None or row["status"] != "new":
                         error = "not found" if row is None else f"status is '{row['status']}'; only 'new' jobs are scored"
                         results.append(ScoreOutcome(job_id=item.job_id, error=error))
                         continue
-                    status, skip_reason = apply_score(conn, item.job_id, _claude_score(item), cfg.score_threshold)
+                    status, skip_reason = apply_score(conn, item.job_id, _claude_score(item), cfg.score_threshold,
+                                                      cfg.german_score_threshold)
                 audit("job_scored", job_id=item.job_id, score=item.score, scored_by=item.scored_by)
-                results.append(ScoreOutcome(job_id=item.job_id, status=status, skip_reason=skip_reason))
+                results.append(ScoreOutcome(job_id=item.job_id, status=status, skip_reason=skip_reason,
+                                            german_level=row["german_level"]))
     except PhaseBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return ScoresResponse(results=results)

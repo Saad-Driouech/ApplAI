@@ -63,8 +63,8 @@ def register(server: MCPServer) -> None:
     ) -> ScoresRecorded:
         """
         Store your scores for jobs from list_jobs_to_score. Jobs at or above the threshold become
-        'queued' for documents; the rest are skipped (low_score or not_a_job). Only jobs still 'new'
-        are updated; others are reported as errors.
+        'queued' for documents; jobs that require German (german_level) need a higher score. The rest are
+        skipped (low_score, not_a_job, or german). Only jobs still 'new' are updated; others are reported as errors.
         """
         results = await state(ctx).api.record_scores([s.model_dump() for s in scores])
         return ScoresRecorded(

@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 COUNTRY_PATTERN = r"^(?:[A-Z]{2}|REMOTE)$"
 
+_GERMAN_LEVEL = ("German level the posting requires (C2, native, C1, business fluent, fluent, very good); "
+                 "null when German is not required or only a plus")
+
 
 class JobInput(BaseModel):
     """A job given as description text, a public https URL to fetch, or text plus its URL as the posting link."""
@@ -80,6 +83,7 @@ class JobSummary(BaseModel):
     status: str
     skip_reason: Optional[str] = None
     last_error: Optional[str] = None
+    german_level: Optional[str] = Field(None, description=_GERMAN_LEVEL)
     application_id: Optional[str] = None
     user_decision: Optional[str] = None
     decision_at: Optional[str] = None
@@ -214,7 +218,9 @@ class ScoresRequest(BaseModel):
 class ScoreOutcome(BaseModel):
     job_id: str
     status: Optional[str] = Field(None, description="New status: queued, or skipped (see skip_reason)")
-    skip_reason: Optional[str] = None
+    skip_reason: Optional[str] = Field(
+        None, description="low_score, not_a_job, or german: requires German and below the German threshold")
+    german_level: Optional[str] = Field(None, description=_GERMAN_LEVEL)
     error: Optional[str] = Field(None, description="Why the score was not stored")
 
 

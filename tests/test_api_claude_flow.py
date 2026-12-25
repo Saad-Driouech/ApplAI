@@ -45,6 +45,7 @@ def cfg(tmp_path):
     return SimpleNamespace(
         api_key="test-key",  # pragma: allowlist secret
         score_threshold=6.0,
+        german_score_threshold=7.0,
         scoring_llm_enabled=False,
         documents_llm_enabled=False,
         tier1_provider="gemini",
@@ -220,6 +221,20 @@ class TestScoringFlow:
         assert "only 'new' jobs" in results["done"]["error"] and results["missing"]["error"] == "not found"
         assert _row(cfg, "high")["score"] == 7.5 and _row(cfg, "high")["score_reasoning"] == "Strong LLM agent match"
         assert _row(cfg, "done")["score"] == 8.0
+
+    def test_german_jobs_need_the_german_threshold(self, client, cfg):
+        german = JD + " Sehr gute Deutschkenntnisse (mindestens C1-Niveau) und gute Englischkenntnisse."
+        _insert(cfg, "strong", description=german)
+        _insert(cfg, "borderline", description=german)
+        _insert(cfg, "plus", description=JD + " German language skills are a plus, but not required.")
+        scores = [{"job_id": "strong", **SCORE}, {"job_id": "borderline", **SCORE, "score": 6.5},
+                  {"job_id": "plus", **SCORE, "score": 6.5}]
+        results = {r["job_id"]: r for r in client.post("/jobs/scores", json={"scores": scores}, headers=KEY).json()["results"]}
+        assert (results["strong"]["status"], results["strong"]["german_level"]) == ("queued", "C1")
+        assert (results["borderline"]["status"], results["borderline"]["skip_reason"]) == ("skipped", "german")
+        assert (results["plus"]["status"], results["plus"]["german_level"]) == ("queued", None)
+        # The score stays the fit Claude gave; only the bar is higher
+        assert _row(cfg, "borderline")["score"] == 6.5
 
     def test_scores_rejected_while_scoring_runs(self, client, cfg):
         _insert(cfg, "j1")

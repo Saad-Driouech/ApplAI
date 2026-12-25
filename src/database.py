@@ -22,11 +22,12 @@ from pathlib import Path
 from typing import Any, Generator, Optional
 
 from src.logger import get_logger
+from src.matching.language import german_requirement
 
 log = get_logger(__name__)
 
 # Bump this when the schema changes.
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # Failed attempts at the current stage (scoring or generation) before a job is marked 'failed'
 MAX_ATTEMPTS = 3
@@ -233,7 +234,27 @@ _MIGRATIONS = {
         """,
         "CREATE INDEX IF NOT EXISTS idx_forms_token ON application_forms(token_hash)",
     ],
+    15: [
+        # German level the posting requires (C1, fluent...); such jobs need a higher score to be queued
+        "ALTER TABLE jobs ADD COLUMN german_level TEXT",
+        lambda conn: _migrate_v15_german_level(conn),
+    ],
 }
+
+
+def _migrate_v15_german_level(conn: sqlite3.Connection) -> None:
+    """Record the German level every stored posting requires."""
+    rows = conn.execute(
+        "SELECT id, title, description FROM jobs WHERE lower(title || ' ' || coalesce(description, '')) "
+        "LIKE '%german%' OR lower(title || ' ' || coalesce(description, '')) LIKE '%deutsch%'"
+    ).fetchall()
+    updates = [(level, r["id"]) for r in rows if (level := _german_level(r["title"], r["description"]))]
+    conn.executemany("UPDATE jobs SET german_level = ? WHERE id = ?", updates)
+    log.info("Recorded the required German level of %d jobs", len(updates))
+
+
+def _german_level(title: Optional[str], description: Optional[str]) -> Optional[str]:
+    return german_requirement(f"{title or ''}\n{description or ''}")
 
 
 def _migrate_v10_arbeitnow_posted_at(conn: sqlite3.Connection) -> None:
@@ -426,6 +447,7 @@ def upsert_job(conn: sqlite3.Connection, job: dict[str, Any]) -> bool:
 
     dedup_key = _compute_dedup_key(job.get("company", ""), job.get("title", ""))
     job["dedup_key"] = dedup_key
+    job["german_level"] = _german_level(job.get("title"), job.get("description"))
 
     # Check for a cross-source duplicate: same company+title, different record,
     # not itself a duplicate (to avoid chaining).
@@ -447,11 +469,11 @@ def upsert_job(conn: sqlite3.Connection, job: dict[str, Any]) -> bool:
             INSERT INTO jobs
                 (id, external_id, source, title, company, city, country,
                  salary_info, source_url, description, posted_at, scraped_at,
-                 status, skip_reason, dedup_key)
+                 status, skip_reason, dedup_key, german_level)
             VALUES
                 (:id, :external_id, :source, :title, :company, :city, :country,
                  :salary_info, :source_url, :description, :posted_at, :scraped_at,
-                 'skipped', 'duplicate', :dedup_key)
+                 'skipped', 'duplicate', :dedup_key, :german_level)
             ON CONFLICT(source, external_id) DO NOTHING
             """,
             job,
@@ -468,11 +490,11 @@ def upsert_job(conn: sqlite3.Connection, job: dict[str, Any]) -> bool:
         INSERT INTO jobs
             (id, external_id, source, title, company, city, country,
              salary_info, source_url, description, posted_at, scraped_at,
-             status, dedup_key)
+             status, dedup_key, german_level)
         VALUES
             (:id, :external_id, :source, :title, :company, :city, :country,
              :salary_info, :source_url, :description, :posted_at, :scraped_at,
-             'new', :dedup_key)
+             'new', :dedup_key, :german_level)
         ON CONFLICT(source, external_id) DO NOTHING
         """,
         job,
@@ -573,7 +595,7 @@ def get_jobs_by_status(
 
 _JOB_LIST_COLUMNS = (
     "j.id, j.source, j.title, j.company, j.city, j.country, j.source_url, j.posted_at, "
-    "j.scraped_at, j.score, j.score_reasoning, j.status, j.skip_reason, j.last_error, "
+    "j.scraped_at, j.score, j.score_reasoning, j.status, j.skip_reason, j.last_error, j.german_level, "
     "a.id AS application_id, a.user_decision, a.decision_at"
 )
 # Hand-prepared applications have no generated_at
@@ -934,7 +956,7 @@ def list_waiting_applications(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Applications neither sent nor dismissed, best score first, then newest."""
     # Interpolates module constants only
     sql = f"""
-        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at, j.external_id
+        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at, j.external_id, j.german_level
         FROM applications a JOIN jobs j ON j.id = a.job_id
         WHERE a.app_status IS NULL AND a.user_decision IS NULL
         ORDER BY j.score DESC, a.generated_at DESC

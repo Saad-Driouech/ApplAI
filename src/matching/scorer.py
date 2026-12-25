@@ -7,6 +7,8 @@ stores the score, and marks jobs as 'queued' (above threshold) or 'skipped'.
 Pre-filters run first and auto-skip without an LLM call (saves quota): jobs outside
 the target countries, working-student and above-senior titles, and jobs with no AI/ML
 keyword in the title and no specific AI/ML term in the description.
+
+Jobs that require fluent or C1+ German are scored like the rest but need a higher score to be queued.
 """
 from __future__ import annotations
 
@@ -140,14 +142,22 @@ def prefilter_new_jobs(db_path: Path, allowed_countries: Optional[frozenset]) ->
     return skipped, remaining
 
 
-def apply_score(conn, job_id: str, result: ScoreResult, threshold: float) -> tuple[str, Optional[str]]:
-    """Store a score and move the job on. Returns (status, skip_reason): 'queued' at or above threshold."""
+def apply_score(
+    conn, job_id: str, result: ScoreResult, threshold: float, german_threshold: Optional[float] = None,
+) -> tuple[str, Optional[str]]:
+    """
+    Store a score and move the job on. Returns (status, skip_reason): 'queued' at or above threshold.
+    A job that requires fluent or C1+ German must also reach *german_threshold* (default: *threshold*).
+    """
+    row = conn.execute("SELECT german_level FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not result.is_job_posting:
         status, skip_reason = "skipped", "not_a_job"
-    elif result.score >= threshold:
-        status, skip_reason = "queued", None
-    else:
+    elif result.score < threshold:
         status, skip_reason = "skipped", "low_score"
+    elif row and row["german_level"] and result.score < (german_threshold or threshold):
+        status, skip_reason = "skipped", "german"
+    else:
+        status, skip_reason = "queued", None
     db.update_score(conn, job_id, result.score, result.reasoning, new_status=status, skip_reason=skip_reason)
     return status, skip_reason
 
@@ -167,6 +177,7 @@ class Scorer:
         client,
         cv_summary: str,
         score_threshold: float = 6.0,
+        german_threshold: Optional[float] = None,
         batch_size: int = 50,
         user_preferences: str = "",
         fallback_client=None,
@@ -176,6 +187,7 @@ class Scorer:
         self._client = client
         self._cv_summary = cv_summary
         self._threshold = score_threshold
+        self._german_threshold = german_threshold
         self._batch_size = batch_size
         self._user_preferences = user_preferences
         self._fallback_client = fallback_client
@@ -249,7 +261,7 @@ class Scorer:
                 continue
 
             with db.get_conn(self._db_path) as conn:
-                status, skip_reason = apply_score(conn, job_id, result, self._threshold)
+                status, skip_reason = apply_score(conn, job_id, result, self._threshold, self._german_threshold)
 
             if skip_reason == "not_a_job":
                 stats["not_a_job"] += 1

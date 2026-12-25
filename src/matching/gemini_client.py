@@ -56,8 +56,12 @@ nice-to-haves (specific cloud certifications, niche domain knowledge).
 - Apply the seniority, years-of-experience, employment-type and language preferences stated in \
 the candidate profile; they take precedence over the 5.0 minimum above.
 - Profile constraints are hard blockers: if the posting requires something the profile rules out \
-or marks as not wanted (e.g. a language level above the candidate's, an employment type the candidate \
-does not accept), score 0-3 and name the blocker in the reasoning, however good the technical fit.
+or marks as not wanted (e.g. an employment type the candidate does not accept, or a language other than \
+German at a level above the candidate's), score 0-3 and name the blocker in the reasoning, however good \
+the technical fit.
+- German is the exception, and this overrides the profile's German constraint: score the fit as if the \
+posting did not require German, and do not lower the score for a German requirement. ApplAI reads the \
+required German level from the full posting itself and holds those jobs to a higher threshold.
 - Location eligibility is a hard blocker: if the posting restricts where the candidate must \
 live or be authorized to work (e.g. "Remote - USA/Canada", "must be US-based", "UK residents only") \
 and the candidate's profile does not meet it, score 0-2 and say so in the reasoning. This includes \
