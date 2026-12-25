@@ -7,17 +7,18 @@ from mcp_types import ElicitResult
 
 from applai_mcp.server import create_server
 from conftest import (
-    COMMIT, COMMITTED, DRAFT_ID, JD, application, body, call, call_error, candidate, draft, job, match,
-    resolve_response, watched, with_history,
+    COMMIT, COMMITTED, DRAFT_ID, FORM_CONTEXT, FORM_PLAN, JD, application, body, call, call_error, candidate, draft,
+    job, match, resolve_response, watched, with_history,
 )
 
 pytestmark = pytest.mark.anyio
 
 READ_ONLY_TOOLS = {"get_scoring_context", "check_duplicate", "list_applications", "get_stats", "get_pipeline_run",
-                   "get_application", "get_generation_context", "list_watched_companies", "list_jobs"}
+                   "get_application", "get_generation_context", "list_watched_companies", "list_jobs",
+                   "get_form_context"}
 GATED_TOOLS = {"generate_application", "run_pipeline_phase"}
 STORE_TOOLS = {"list_jobs_to_score", "record_scores", "draft_application", "watch_company", "unwatch_company",
-               "add_jobs", "register_application", "update_application_status"}
+               "add_jobs", "register_application", "update_application_status", "record_form_answers"}
 
 
 async def test_tool_catalogue_and_annotations(make_client):
@@ -541,3 +542,35 @@ class TestPipelinePhases:
         async with make_client() as client:
             await call_error(client, "run_pipeline_phase", {"phase": "drop_tables"})
             assert "Unknown run_id" in await call_error(client, "get_pipeline_run", {"run_id": "nope"})
+
+
+class TestForms:
+    async def test_context(self, make_client, fake_api):
+        fake_api.routes["GET /applications/a1/form"] = FORM_CONTEXT
+        async with make_client() as client:
+            out = await call(client, "get_form_context", {"application_id": "a1", "refresh": True})
+        assert fake_api.calls("GET /applications/a1/form")[0].url.params["refresh"] == "true"
+        assert out["fields"][0]["options"] == ["C1", "B2", "B1"] and out["salary_info"] == "€50K – €60K"
+        assert "salary" in out["next_step"] and "record_form_answers" in out["next_step"]
+
+    async def test_record_answers(self, make_client, fake_api):
+        fake_api.routes["POST /applications/a1/form/answers"] = FORM_PLAN
+        async with make_client() as client:
+            out = await call(client, "record_form_answers", {"application_id": "a1", "answers": [
+                {"key": "f-german", "value": "B1"},
+                {"key": "f-salary", "value": "62000", "policy": "if_required", "reasoning": "Munich market",
+                 "sources": ["https://www.levels.fyi"]}]})
+        sent = body(fake_api.calls("POST /applications/a1/form/answers")[0])
+        assert sent["revise"] is False and sent["answers"][1]["policy"] == "if_required"
+        assert out["left_empty"][0]["prepared"] == "62000" and "Fill & open" in out["next_step"]
+
+    @pytest.mark.parametrize("status,detail", [
+        (409, "This application's form is already answered; answers are only replaced with revise=true"),
+        (422, "Fix these answers: 'German': value must be one of ['C1', 'B2', 'B1']"),
+    ])
+    async def test_problems_reach_claude(self, make_client, fake_api, status, detail):
+        fake_api.routes["POST /applications/a1/form/answers"] = (status, {"detail": detail})
+        async with make_client() as client:
+            text = await call_error(client, "record_form_answers",
+                                    {"application_id": "a1", "answers": [{"key": "f-german", "value": "A1"}]})
+        assert detail.split(":")[0] in text

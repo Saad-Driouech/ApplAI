@@ -84,6 +84,22 @@ def candidate(**overrides: Any) -> dict:
     return {**base, **overrides}
 
 
+GERMAN = {"key": "f-german", "label": "What is your proficiency in German?", "type": "select", "required": True,
+          "options": ["C1", "B2", "B1"], "description": ""}
+FORM_CONTEXT = {
+    "application_id": "a1", "job_id": "j1", "company": "Tacto", "title": "Builder", "city": "Munich", "country": "DE",
+    "score": 3.0, "score_reasoning": "Internship", "description": JD, "salary_info": "€50K – €60K", "ats": "ashby",
+    "apply_url": "https://jobs.ashbyhq.com/tacto/x/application", "fields": [GERMAN],
+    "defaults": [{"key": "_systemfield_name", "value": "Jane Doe", "policy": "always", "reasoning": "From the profile",
+                  "sources": [], "source": "profile"}],
+    "answers": [], "profile": "Profile: German B1", "rules": "Answer every question", "unavailable": None,
+}
+FORM_PLAN = {"application_id": "a1", "missing": [], "by_hand": [],
+             "fill": [{"key": "f-german", "label": GERMAN["label"], "type": "select", "required": True, "value": "B1"}],
+             "left_empty": [{"key": "f-salary", "label": "Salary expectations", "type": "text", "required": False,
+                             "prepared": "62000", "reasoning": "Munich market"}]}
+
+
 class FakeApi:
     """Routes '<METHOD> <path>' to a JSON body, a (status, body) tuple, or a callable(request)."""
 

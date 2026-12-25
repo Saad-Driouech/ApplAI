@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from applai_mcp import models
 from conftest import (
-    COMMITTED, SCORING_CONTEXT, FakeApi, JD, body, call, candidate, draft, job, match, resolve_response, watched,
-    with_history,
+    COMMITTED, FORM_CONTEXT, FORM_PLAN, SCORING_CONTEXT, FakeApi, JD, body, call, candidate, draft, job, match,
+    resolve_response, watched, with_history,
 )
 
 API_MODELS = Path(__file__).resolve().parents[2] / "src" / "api_models.py"
@@ -54,6 +54,11 @@ MIRRORS: dict[type[BaseModel], type[BaseModel]] = {
     models.ApplicationMatch: api.ApplicationMatch,
     models.RegisterResult: api.RegisterResponse,
     models.StatusResult: api.StatusResponse,
+    models.FormField: api.FormField,
+    models.FormAnswer: api.FormAnswer,
+    models.FormContext: api.FormContext,
+    models.FormPlanEntry: api.FormPlanEntry,
+    models.FormPlan: api.FormAnswersResponse,
 }
 # Fields the MCP server adds for Claude; they are never read from the API
 MCP_ONLY = {(models.GenerateResult, "next_step")}
@@ -131,6 +136,8 @@ def _assert_known_fields(model: type[BaseModel], data: dict) -> None:
     (api.BoardCandidate, candidate()),
     (api.ApplicationMatch, match()),
     (api.ApplicationWithHistory, with_history()),
+    (api.FormContext, FORM_CONTEXT),
+    (api.FormAnswersResponse, FORM_PLAN),
     *[(model, FakeApi().routes[route]) for route, model in [
         ("GET /jobs", api.JobListResponse), ("GET /jobs/duplicates", api.DuplicatesResponse)]],
 ], ids=lambda v: v.__name__ if isinstance(v, type) else "")
@@ -188,6 +195,14 @@ class TestRequestBodies:
         _assert_known_fields(api.RegisterRequest, body(fake_api.calls("POST /applications")[0]))
         for request in fake_api.calls("POST /applications/a1/status"):
             _assert_known_fields(api.StatusRequest, body(request))
+
+    async def test_form_answers(self, make_client, fake_api):
+        fake_api.routes["POST /applications/a1/form/answers"] = FORM_PLAN
+        async with make_client() as client:
+            await call(client, "record_form_answers", {"application_id": "a1", "revise": True, "answers": [
+                {"key": "f-german", "value": "B1", "policy": "always", "reasoning": "Profile", "sources": ["profile"]},
+                {"key": "f-office", "value": ["Munich", "Berlin"]}]})
+        _assert_known_fields(api.FormAnswersRequest, body(fake_api.calls("POST /applications/a1/form/answers")[0]))
 
     @pytest.mark.parametrize("source", [
         {"job_id": "j1"},

@@ -14,6 +14,8 @@ from applai_mcp.models import (
     ApplicationWithHistory,
     BoardCandidate,
     Draft,
+    FormContext,
+    FormPlan,
     GenerateResult,
     GenerationContext,
     IngestOutcome,
@@ -95,6 +97,17 @@ class ApplAIClient:
     async def commit_draft(self, draft_id: str) -> GenerateResult:
         return GenerateResult.model_validate(
             await self._request("POST", f"/drafts/{quote(draft_id, safe='')}/commit"))
+
+    async def form_context(self, application_id: str, refresh: bool = False) -> FormContext:
+        # Reading the form from the ATS the first time is a network call on ApplAI's side
+        data = await self._request("GET", f"/applications/{quote(application_id, safe='')}/form",
+                                   params={"refresh": "true"} if refresh else None,
+                                   timeout=self._settings.generate_timeout_seconds)
+        return FormContext.model_validate(data)
+
+    async def record_form_answers(self, application_id: str, payload: dict[str, Any]) -> FormPlan:
+        return FormPlan.model_validate(
+            await self._request("POST", f"/applications/{quote(application_id, safe='')}/form/answers", json=payload))
 
     async def get_job(self, job_id: str, clean: bool = False) -> JobDetail:
         params = {"clean": "true"} if clean else None

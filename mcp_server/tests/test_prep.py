@@ -123,10 +123,19 @@ class TestPrompts:
     async def test_listed_with_arguments(self, make_client):
         async with make_client() as client:
             prompts = {p.name: p for p in (await client.list_prompts()).prompts}
-        assert set(prompts) == {"apply_to_job", "revise_application", "daily_run", "import_job_alerts", "interview_prep",
-                                "application_status"}
+        assert set(prompts) == {"apply_to_job", "revise_application", "daily_run", "answer_forms", "import_job_alerts",
+                                "interview_prep", "application_status"}
         args = {a.name: a.required for a in prompts["interview_prep"].arguments}
         assert args == {"company": True, "role": False, "when": False}
+
+    async def test_forms_are_answered_never_submitted(self, make_client):
+        async with make_client() as client:
+            texts = [(await client.get_prompt(name, args)).messages[0].content.text for name, args in (
+                ("apply_to_job", {"posting": "We are hiring..."}), ("daily_run", {}), ("answer_forms", {"max_forms": "3"}))]
+        for text in texts:
+            assert "get_form_context" in text and "record_form_answers" in text and "salary" in text
+            assert "Never submit anything" in text
+        assert "For at most 3 of them" in texts[2]
 
     @pytest.mark.parametrize("posting,source", [("https://jobs.example.com/1", "url"), ("We are hiring...", "jd_text")])
     async def test_apply_to_job_asks_before_writing(self, make_client, posting, source):

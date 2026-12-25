@@ -15,7 +15,7 @@ from applai_mcp import prompts
 from applai_mcp.auth import JwtTokenVerifier
 from applai_mcp.config import HttpSettings, Settings
 from applai_mcp.state import make_lifespan
-from applai_mcp.tools import applications, batch, pipeline, prep, scoring, watchlist
+from applai_mcp.tools import applications, batch, forms, pipeline, prep, scoring, watchlist
 
 INSTRUCTIONS = """\
 ApplAI is the user's job-application pipeline. You do the scoring and writing; ApplAI scrapes job boards,
@@ -26,6 +26,10 @@ Documents: get_generation_context, then write the tailored CV LaTeX and cover le
 rules, then draft_application and fix any reported problems. generate_application turns the draft into
 an application that waits in the dashboard; the user applies themselves. The same three steps revise the
 documents of an application that still waits: start from the current ones in get_generation_context.
+Forms: for an application that waits, get_form_context gives the posting's form questions (Greenhouse and
+Ashby) and the rules; answer every question, salary included, and store them with record_form_answers.
+The dashboard's Fill & open fills the form in the user's browser; the user checks it and submits. ApplAI
+never submits an application.
 Sources: add_jobs adds jobs you found (pasted links, web search, job alert emails) for scoring;
 watch_company adds a company's public job board, which every scrape then reads (list_watched_companies,
 unwatch_company).
@@ -35,8 +39,8 @@ says they sent an application or got an answer, record it with register_applicat
 update_application_status. An email alone is not enough: propose the change and wait for the user's yes,
 unless the user started the Gmail status check (automation/status_check.md in the ApplAI repository).
 For interview prep or follow-ups, combine get_application with the Gmail and Google Calendar connectors
-(read only) and web search. The apply_to_job, revise_application, daily_run, import_job_alerts,
-interview_prep and application_status prompts describe the steps.
+(read only) and web search. The apply_to_job, revise_application, daily_run, answer_forms,
+import_job_alerts, interview_prep and application_status prompts describe the steps.
 generate_application and run_pipeline_phase always ask for confirmation first. If a call returns status
 'confirmation_required', show the preview to the user and only repeat the call with the
 confirmation_token after they approve.
@@ -68,6 +72,7 @@ def create_server(settings: Settings, transport: httpx2.AsyncBaseTransport | Non
     batch.register(server)
     applications.register(server)
     pipeline.register(server)
+    forms.register(server)
     prep.register(server)
     watchlist.register(server)
     prompts.register(server)
