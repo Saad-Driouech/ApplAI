@@ -20,7 +20,9 @@ from typing import Optional
 
 from src.logger import audit, get_logger
 from src.utils.file_manager import role_dir
-from src.utils.latex_safety import LatexCompileError, UnsafeLatexError, compile_tex, page_count, template_engine
+from src.utils.latex_safety import (
+    LatexCompileError, UnsafeLatexError, compile_tex, page_count, renderable_text, template_engine,
+)
 
 log = get_logger(__name__)
 
@@ -126,7 +128,9 @@ class CVGenerator:
         Returns the path to the compiled .pdf file.
         Raises CVGenerationError on any failure.
         """
-        tex_source = _strip_fences(tex_source)
+        # The writer may copy job text (an emoji in a company name); keep only what the template's fonts render
+        template_chars = frozenset(self._template.read_text(encoding="utf-8"))
+        tex_source = renderable_text(_strip_fences(tex_source), keep=template_chars)
         if "\\documentclass" not in tex_source or "\\end{document}" not in tex_source:
             raise CVGenerationError("CV source is not a complete LaTeX document")
 

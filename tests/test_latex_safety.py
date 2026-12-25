@@ -11,6 +11,7 @@ from src.utils.latex_safety import (
     compile_tex,
     escape_latex,
     page_count,
+    renderable_text,
     template_engine,
     validate_tex_file,
 )
@@ -143,6 +144,32 @@ class TestEscapeLatex:
     def test_escaped_output_passes_validator(self):
         escaped = escape_latex(r"\input{/etc/passwd} \write18{id} ^^5c")
         assert validate_tex_file(_write_tex(escaped))["safe"]
+
+    def test_emoji_dropped_before_escaping(self):
+        assert escape_latex("Code Compass 🧭 & Co") == r"Code Compass  \& Co"
+
+
+class TestRenderableText:
+    def test_accented_letters_and_punctuation_kept(self):
+        text = "Müller Straße Fürth café Łódź Šťastný Œuvre – “quoted” … 5 € ½ ©"
+        assert renderable_text(text) == text
+
+    @pytest.mark.parametrize("text,expected", [
+        ("Code Compass 🧭", "Code Compass "),
+        ("AI 🚀 Engineer ✅", "AI  Engineer "),
+        ("❤️ Team", " Team"),            # emoji with a variation selector
+        ("👩‍💻 Dev", " Dev"),             # zero-width joiner sequence
+        ("北京 Office", " Office"),
+        ("Ｃｏｄｅ ﬁt", "Code fit"),      # full-width letters and ligatures fall back to ASCII
+        ("Nguyễn ǎ", "Nguyen a"),         # accents outside the fonts fall back to the base letter
+        ("école", "école"),         # decomposed accents are recombined, not dropped
+        ("AI‑ML − 3", "AI-ML - 3"),
+    ])
+    def test_unrenderable_dropped_or_replaced(self, text, expected):
+        assert renderable_text(text) == expected
+
+    def test_keep_overrides(self):
+        assert renderable_text("→ 🧭", keep=frozenset("→")) == "→ "
 
 
 class TestCompileTex:

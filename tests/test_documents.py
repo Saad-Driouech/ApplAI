@@ -1,4 +1,6 @@
 """Tests for document generation input/output handling (no LLM or pdflatex calls)."""
+from unittest import mock
+
 import pytest
 
 from src.claude_bridge import validate_input
@@ -45,6 +47,29 @@ class TestCoverLetterBody:
     def test_company_specials_escaped(self, generator):
         tex = generator._fill_template("Body", {"company": "AT&T_Labs", "title": "C# Dev", "country": "DE"})
         assert r"AT\&T\_Labs" in tex and r"C\# Dev" in tex
+
+
+class TestUnrenderableJobText:
+    def test_emoji_removed_from_every_job_field(self, tmp_path):
+        template = tmp_path / "template.tex"
+        template.write_text(r"\begin{document}RECIPIENT-COMPANY | RECIPIENT-POSTCODE-CITY | SUBJECT-LINE | "
+                            "BODY-PARAGRAPH-1\\end{document}")
+        gen = CoverLetterGenerator(template_path=template, output_dir=tmp_path, profile_path=None,
+                                   candidate_name="Jane Doe", candidate_email="jane@example.com")
+        tex = gen._fill_template("Agents 🤖 at Müller", {"company": "Code Compass 🧭", "title": "🚀 AI Engineer",
+                                                          "city": "Lübeck 🌊", "country": "DE"})
+        assert "Code Compass | Lübeck, Germany | Application as AI Engineer | Agents  at Müller" in tex
+
+    def test_cv_source_keeps_template_characters_only(self, tmp_path):
+        from src.documents.cv_generator import CVGenerator
+
+        template = tmp_path / "cv.tex"
+        template.write_text("\\documentclass{article}\\begin{document}Base → CV\\end{document}")
+        gen = CVGenerator(template_path=template, output_dir=tmp_path)
+        tailored = "\\documentclass{article}\\begin{document}Fürth → Code Compass 🧭★\\end{document}"
+        with mock.patch("src.documents.cv_generator.compile_tex", side_effect=lambda path, **_: path):
+            gen.render(tailored, {"id": "j1"}, output_folder=tmp_path / "out")
+        assert "Fürth → Code Compass \\end" in (tmp_path / "out" / "cv.tex").read_text(encoding="utf-8")
 
 
 class TestRemoteCoverLetter:

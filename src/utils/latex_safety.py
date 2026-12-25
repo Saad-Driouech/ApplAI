@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 
 from src.logger import get_logger
@@ -91,9 +92,39 @@ _LATEX_SPECIALS = {
 }
 
 
+# Typeset by pdflatex with T1 fontenc and utf8 inputenc: ASCII, Latin-1, Latin Extended-A except the
+# letters below, and common typographic punctuation. Anything else (emoji, CJK, symbols) breaks the compile.
+_UNSUPPORTED_LATIN = frozenset("ĦħĸĿŀŉŦŧſ")
+_PUNCTUATION = frozenset("‘’‚“”„–—…•€‹›†‡‰™")
+_HYPHENS = {"‐": "-", "‑": "-", "−": "-"}
+
+
+def _renderable(c: str) -> bool:
+    code = ord(c)
+    return (c in "\n\t" or 0x20 <= code < 0x7F
+            or (0xA0 <= code <= 0x17F and c not in _UNSUPPORTED_LATIN) or c in _PUNCTUATION)
+
+
+def renderable_text(text: str, keep: frozenset[str] = frozenset()) -> str:
+    """
+    *text* without the characters the LaTeX engine and fonts cannot typeset; accented letters stay.
+    Other characters become their compatibility form when that renders (full-width letters, ligatures,
+    accents outside Latin-1). Characters in *keep* always stay.
+    """
+    out = []
+    for c in unicodedata.normalize("NFC", text):
+        if c in keep or _renderable(c):
+            out.append(c)
+        elif c in _HYPHENS:
+            out.append(_HYPHENS[c])
+        else:
+            out.extend(d for d in unicodedata.normalize("NFKD", c) if _renderable(d))
+    return "".join(out)
+
+
 def escape_latex(text: str) -> str:
-    """Escape plain text for insertion into a LaTeX document (single pass, no double-escaping)."""
-    return "".join(_LATEX_SPECIALS.get(c, c) for c in text)
+    """Make plain text safe to insert into a LaTeX document: unrenderable characters dropped, specials escaped once."""
+    return "".join(_LATEX_SPECIALS.get(c, c) for c in renderable_text(text))
 
 
 def _sandbox_env() -> dict[str, str]:

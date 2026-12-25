@@ -9,7 +9,8 @@ Pipeline per job:
   4. Validate + compile in a sandbox via latex_safety.compile_tex()
   5. Return path to the generated PDF
 
-All inserted values, including the LLM body, are LaTeX-escaped as plain text.
+All inserted values, including the LLM body, are LaTeX-escaped as plain text, without the characters
+the template's fonts cannot typeset (emoji in company names, for example).
 
 Output: {job_folder}/cover_letter.pdf
 """
@@ -22,7 +23,9 @@ from typing import Optional
 
 from src.logger import audit, get_logger
 from src.utils.file_manager import role_dir
-from src.utils.latex_safety import LatexCompileError, UnsafeLatexError, compile_tex, escape_latex
+from src.utils.latex_safety import (
+    LatexCompileError, UnsafeLatexError, compile_tex, escape_latex, renderable_text,
+)
 
 log = get_logger(__name__)
 
@@ -71,6 +74,11 @@ Scoring Analysis:
 Job Description (first 2000 chars):
 {description}
 """
+
+
+def _job_field(job: dict, key: str) -> str:
+    """A job field with the characters LaTeX cannot typeset removed and the spaces they leave collapsed."""
+    return " ".join(renderable_text(job.get(key) or "").split())
 
 
 def _plain_body(text: str) -> str:
@@ -207,10 +215,10 @@ class CoverLetterGenerator:
         """Fill the LaTeX template with known fields and LLM-generated body."""
         tex = self._template.read_text(encoding="utf-8")
 
-        company = job.get("company", "Company")
-        title = job.get("title", "Position")
-        country = job.get("country", "")
-        city = job.get("city", "")
+        company = _job_field(job, "company") or "Company"
+        title = _job_field(job, "title") or "Position"
+        country = _job_field(job, "country")
+        city = _job_field(job, "city")
 
         country_name = "" if country == "REMOTE" else _COUNTRY_NAMES.get(country, country)
         # Build recipient city line from job city + country
