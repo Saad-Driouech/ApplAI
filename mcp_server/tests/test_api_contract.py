@@ -75,6 +75,11 @@ def _split_optional(annotation: Any) -> tuple[Any, bool]:
 def _compatible(mirror: Any, api_type: Any) -> bool:
     if isinstance(mirror, type) and issubclass(mirror, BaseModel):
         return MIRRORS.get(mirror) is api_type
+    # Equal unions need not be the same object (Union[...] vs X | Y, or per-module copies)
+    if get_origin(mirror) in (Union, UnionType) or get_origin(api_type) in (Union, UnionType):
+        members, api_members = get_args(mirror), get_args(api_type)
+        return len(members) == len(api_members) and all(
+            any(_compatible(m, a) for a in api_members) for m in members)
     if get_origin(mirror) is list:
         return get_origin(api_type) is list and _compatible(get_args(mirror)[0], get_args(api_type)[0])
     return mirror is api_type or (mirror is float and api_type is int)
