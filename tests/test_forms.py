@@ -1,0 +1,245 @@
+"""Tests for src/forms: reading Greenhouse and Ashby forms, checking answers and the fill plan."""
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+import src.database as db
+from src.forms import answers as fa
+from src.forms import service
+from src.forms.reader import FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, read_form
+from tests.test_api_jobs import _insert, cfg  # noqa: F401  (cfg is a fixture)
+from tests.test_sent_and_dismissed import waiting_application
+
+FIXTURES = Path(__file__).parent / "fixtures" / "forms"
+SUMUP = Posting("greenhouse", "sumup", "8712443002")
+TACTO = Posting("ashby", "tacto", "6b175aec-f934-4e19-9c0a-3bbc6c3b4825")
+
+
+def _fixture(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def _by_key(form):
+    return {f.key: f for f in form.fields}
+
+
+class TestLocate:
+    @pytest.mark.parametrize("source,external_id,url,expected", [
+        ("ats", "greenhouse:sumup:8712443002", "https://sumup.com/careers/positions/8712443002", SUMUP),
+        ("ats", "ashby:tacto:6b175aec-f934-4e19-9c0a-3bbc6c3b4825", "", TACTO),
+        ("mcp", "x", "https://job-boards.greenhouse.io/sumup/jobs/8712443002?gh_src=li", SUMUP),
+        ("mcp", "x", "https://boards.greenhouse.io/embed/job_app?for=sumup&token=8712443002", SUMUP),
+        ("mcp", "x", "https://jobs.ashbyhq.com/tacto/6B175AEC-F934-4E19-9C0A-3BBC6C3B4825/application", TACTO),
+    ])
+    def test_found(self, source, external_id, url, expected):
+        assert locate(source, external_id, url) == expected
+
+    @pytest.mark.parametrize("source,external_id,url", [
+        ("ats", "lever:pigment:6176cdc8-2a30-4e72-a4db-7a7932a6f570", "https://jobs.lever.co/pigment/x"),
+        ("ats", "greenhouse:sumup:not-a-number", ""),
+        ("ats", "greenhouse:../etc:1", ""),
+        ("mcp", "x", "https://job-boards.eu.greenhouse.io/acme/jobs/123"),
+        ("mcp", "x", "https://sumup.com/careers/positions/8712443002?gh_jid=8712443002"),
+        ("manual", "x", ""),
+    ])
+    def test_not_supported(self, source, external_id, url):
+        assert locate(source, external_id, url) is None
+
+    def test_apply_urls_are_the_hosted_forms(self):
+        assert SUMUP.apply_url == "https://job-boards.greenhouse.io/embed/job_app?for=sumup&token=8712443002"
+        assert TACTO.apply_url == f"https://jobs.ashbyhq.com/tacto/{TACTO.posting_id}/application"
+
+
+class TestParse:
+    def test_greenhouse(self):
+        fields = _by_key(parse_greenhouse(SUMUP, _fixture("greenhouse_sumup.json")))
+        assert (fields["first_name"].type, fields["first_name"].required) == ("text", True)
+        assert (fields["email"].type, fields["phone"].type, fields["resume"].type) == ("email", "phone", "file")
+        office = fields["question_37795570002"]
+        assert office.type == "select" and len(office.options) == 4 and office.required
+        # The checkbox's name ends in [] on Greenhouse; the key does not
+        assert fields["question_37795569002"].type == "multiselect"
+        assert fields["question_37795569002"].options == ["Confirm"]
+        assert fields["location"].type == "location"
+        assert "latitude" not in fields and "resume_text" not in fields
+
+    def test_ashby_reads_the_survey_form_too(self):
+        form = parse_ashby(TACTO, _fixture("ashby_tacto.json"))
+        fields = _by_key(form)
+        assert fields["_systemfield_resume"].type == "file"
+        assert fields["8fa07c8e-4ec0-416d-a269-a499dfe440bc"].type == "date"
+        assert fields["a4f7e07d-9c77-45b6-bef5-effb2fa4a96a"].type == "boolean"
+        german = fields["039b0d93-4be0-4d6c-ad35-3a6e335ece25"]
+        assert german.label == "What is your proficiency in German?"  # non-breaking spaces normalized
+        assert german.options == ["C2/Native", "C1", "B2", "B1", "A1/2"]
+        consent = fields["_systemfield_data_consent_ack"]
+        assert consent.options == ["I agree", "No, I do not agree"] and "contact you" in consent.description
+
+    def test_ashby_closed_posting(self):
+        with pytest.raises(FormError):
+            parse_ashby(TACTO, {"data": {"jobPosting": None}})
+
+
+class TestReadForm:
+    def _client(self, handler):
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    def test_greenhouse_closed(self):
+        with pytest.raises(FormError, match="closed"):
+            read_form(SUMUP, self._client(lambda req: httpx.Response(404)))
+
+    def test_ashby_posts_the_public_query(self):
+        seen = {}
+
+        def handler(req):
+            seen.update(json.loads(req.content)["variables"])
+            return httpx.Response(200, json=_fixture("ashby_tacto.json"))
+
+        form = read_form(TACTO, self._client(handler))
+        assert seen == {"organizationHostedJobsPageName": "tacto", "jobPostingId": TACTO.posting_id}
+        assert len(form.fields) == 12
+
+    def test_network_error(self):
+        def handler(req):
+            raise httpx.ConnectError("down")
+
+        with pytest.raises(FormError, match="did not answer"):
+            read_form(TACTO, self._client(handler))
+
+
+def _field(key="k", label="Question", type="text", required=False, options=None, description=""):
+    return FormField(key, label, type, required, options or [], description)
+
+
+class TestAnswers:
+    def test_profile_defaults(self):
+        fields = parse_greenhouse(SUMUP, _fixture("greenhouse_sumup.json")).fields
+        got = {k: a.value for k, a in fa.profile_defaults(fields, "Jane Doe", "j@x.de", "+49 1").items()}
+        assert got == {"first_name": "Jane", "last_name": "Doe", "email": "j@x.de", "phone": "+49 1",
+                       "resume": "cv", "cover_letter": "cover_letter"}
+
+    @pytest.mark.parametrize("field,value,expected", [
+        (_field(type="select", options=["Yes, I’m willing to relocate", "No"]), "yes, i’m  willing to relocate",
+         "Yes, I’m willing to relocate"),
+        (_field(type="boolean"), "true", "Yes"),
+        (_field(type="date"), "2027-02-01", "2027-02-01"),
+        (_field(type="multiselect", options=["Confirm"]), ["confirm"], ["Confirm"]),
+        (_field(type="file"), "cover_letter", "cover_letter"),
+        (_field(type="number"), "65000", "65000"),
+        (_field(type="text"), "", ""),
+    ])
+    def test_values_are_normalized(self, field, value, expected):
+        assert fa.validate([field], [{"key": "k", "value": value}])[0].value == expected
+
+    @pytest.mark.parametrize("field,value", [
+        (_field(type="select", options=["Yes", "No"]), "Maybe"),
+        (_field(type="date"), "01/02/2027"),
+        (_field(type="file"), "portfolio"),
+        (_field(type="number"), "65k"),
+        (_field(type="boolean"), "sure"),
+        (_field(type="unsupported"), "anything"),
+        (_field(type="text"), ["a", "b"]),
+    ])
+    def test_bad_values(self, field, value):
+        with pytest.raises(fa.AnswerError):
+            fa.validate([field], [{"key": "k", "value": value}])
+
+    def test_every_problem_is_reported(self):
+        with pytest.raises(fa.AnswerError) as err:
+            fa.validate([_field(type="date")], [{"key": "k", "value": "x"}, {"key": "nope", "value": "y"}])
+        assert len(err.value.problems) == 2
+
+    @pytest.mark.parametrize("label", [
+        "What are your salary expectations?", "What is your notice period?", "Preferred Start Date",
+        "Gender", "Do you agree to allow Acme to contact you about job opportunities for up to 2 years?",
+        "Gehaltsvorstellung",
+    ])
+    def test_sensitive_questions_are_forced_to_if_required(self, label):
+        answer = fa.validate([_field(label=label)], [{"key": "k", "value": "x", "policy": "always"}])[0]
+        assert answer.policy == "if_required"
+
+    @pytest.mark.parametrize("label", ["Are you available to work from our office?", "How did you hear about us?",
+                                       "Please review our Privacy Notice"])
+    def test_ordinary_questions_keep_their_policy(self, label):
+        assert fa.validate([_field(label=label)], [{"key": "k", "value": "x"}])[0].policy == "always"
+
+    def test_plan(self):
+        fields = [
+            _field("salary", "What are your salary expectations?"),
+            _field("salary_required", "Expected salary", required=True),
+            _field("motivation", "Anything else?"),
+            _field("office", "Office?", type="select", required=True, options=["Berlin"]),
+            _field("city", "Location", type="location"),
+            _field("start", "Start", type="date", required=True),
+        ]
+        answers = fa.merged(fields, {}, [
+            {"key": "salary", "value": "65000", "policy": "if_required", "reasoning": "Market"},
+            {"key": "salary_required", "value": "65000", "policy": "if_required"},
+            {"key": "motivation", "value": "Thanks", "policy": "always"},
+            {"key": "start", "value": "2027-02-01"},
+        ])
+        plan = fa.plan(fields, answers)
+        assert [e["key"] for e in plan["fill"]] == ["salary_required", "motivation", "start"]
+        assert plan["fill"][2]["value_us"] == "02/01/2027"
+        assert plan["left_empty"] == [{"key": "salary", "label": "What are your salary expectations?", "type": "text",
+                                       "required": False, "prepared": "65000", "reasoning": "Market"}]
+        assert [e["key"] for e in plan["missing"]] == ["office"]
+        assert [e["key"] for e in plan["by_hand"]] == ["city"]
+
+
+class TestService:
+    def _read(self, posting):
+        name = "greenhouse_sumup.json" if posting.ats == "greenhouse" else "ashby_tacto.json"
+        parse = parse_greenhouse if posting.ats == "greenhouse" else parse_ashby
+        return parse(posting, _fixture(name))
+
+    def _app(self, cfg):  # noqa: F811
+        app_id = waiting_application(cfg, "j1", source="ats", external_id="ashby:tacto:" + TACTO.posting_id)
+        return app_id
+
+    def test_form_is_read_once(self, cfg, monkeypatch):  # noqa: F811
+        app_id, calls = self._app(cfg), []
+        read = lambda p: calls.append(p) or self._read(p)  # noqa: E731
+        service.ensure_form(cfg.paths.db_path, app_id, read=read)
+        row = service.ensure_form(cfg.paths.db_path, app_id, read=read)
+        assert calls == [TACTO] and row["apply_url"] == TACTO.apply_url
+
+    def test_unsupported_posting(self, cfg):  # noqa: F811
+        app_id = waiting_application(cfg, "j2")
+        with pytest.raises(service.FormUnavailable, match="Greenhouse and Ashby"):
+            service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
+
+    def test_answers_are_replaced_only_with_revise(self, cfg, monkeypatch):  # noqa: F811
+        app_id = self._app(cfg)
+        monkeypatch.setattr(service, "read_form", self._read)
+        answer = [{"key": "039b0d93-4be0-4d6c-ad35-3a6e335ece25", "value": "B1"}]
+        service.record_answers(cfg.paths.db_path, app_id, answer, revise=False)
+        with pytest.raises(service.AnswersExist):
+            service.record_answers(cfg.paths.db_path, app_id, answer, revise=False)
+        plan = service.record_answers(cfg.paths.db_path, app_id, [{**answer[0], "value": "B2"}], revise=True)
+        assert {"key": answer[0]["key"], "value": "B2"}.items() <= next(
+            e for e in plan["fill"] if e["key"] == answer[0]["key"]).items()
+
+    def test_link_works_for_one_application_until_it_expires(self, cfg, monkeypatch):  # noqa: F811
+        app_id = self._app(cfg)
+        monkeypatch.setattr(service, "read_form", self._read)
+        url, _ = service.issue_link(cfg.paths.db_path, app_id)
+        token = url.split("#applai=")[1]
+        assert url.startswith(TACTO.apply_url)
+        assert service.form_for_token(cfg.paths.db_path, token)["application_id"] == app_id
+        assert service.form_for_token(cfg.paths.db_path, token + "x") is None
+        newer, _ = service.issue_link(cfg.paths.db_path, app_id)
+        assert service.form_for_token(cfg.paths.db_path, token) is None  # a new link replaces the old one
+        with db.get_conn(cfg.paths.db_path) as conn:
+            conn.execute("UPDATE application_forms SET token_expires_at = '2000-01-01T00:00:00+00:00'")
+        assert service.form_for_token(cfg.paths.db_path, newer.split("#applai=")[1]) is None
+
+    def test_sent_applications_get_no_link(self, cfg, monkeypatch):  # noqa: F811
+        app_id = self._app(cfg)
+        monkeypatch.setattr(service, "read_form", self._read)
+        with db.get_conn(cfg.paths.db_path) as conn:
+            db.set_application_status(conn, app_id, "applied")
+        with pytest.raises(service.NotWaiting):
+            service.issue_link(cfg.paths.db_path, app_id)

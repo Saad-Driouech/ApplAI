@@ -52,6 +52,10 @@
     .links a { padding: 10px 0; font-weight: 600; }
     .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
     .actions .main { grid-column: 1 / -1; }
+    .form { margin-top: 10px; font-size: 15px; }
+    .form ul { margin: 6px 0; padding-left: 18px; }
+    .form li { margin: 4px 0; }
+    .warn { color: var(--warn); }
 
     .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
     .row:last-child { border-bottom: 0; }
@@ -179,6 +183,25 @@ function links(app, documents) {
 
 // ── First page ──
 
+const joined = v => esc([].concat(v).join(', '));
+
+// The answers Claude prepared for the posting's form, and what the filler leaves to the user
+function formBlock(app) {
+  const form = app.form;
+  if (!form || !form.answered) {
+    return '<p class="form soft">Form answers not prepared yet: Fill & open fills your contact details and documents only.</p>';
+  }
+  const todo = form.missing.concat(form.by_hand);
+  return `<div class="form">
+    <p>${form.fill_count} fields ready to fill${form.filled_at ? ` · opened ${age(form.filled_at)}` : ''}</p>
+    ${todo.length ? `<p class="warn">You fill: ${todo.map(esc).join(', ')}</p>` : ''}
+    <details><summary>Prepared answers (${form.answers.length})</summary><ul>${form.answers.map(a => `
+      <li><b>${esc(a.label)}</b>: ${joined(a.value) || '<span class="soft">left for you</span>'}${
+        a.policy === 'if_required' && !a.required ? ' <span class="soft">(only if required)</span>' : ''}${
+        a.reasoning ? `<br><span class="soft">${esc(a.reasoning)}</span>` : ''}</li>`).join('')}</ul></details>
+  </div>`;
+}
+
 function waitingCard(app) {
   const posted = age(app.posted_at), written = age(app.generated_at), verb = app.revised ? 'revised' : 'written';
   return `
@@ -191,12 +214,30 @@ function waitingCard(app) {
       <p class="soft">${list(posted && `posted ${posted}`, written && `${verb} ${written}`, app.folder_path)}</p>
       ${app.score_reasoning ? `<p class="why">${esc(app.score_reasoning)}</p>` : ''}
       ${links(app, app.cv_path)}
+      ${app.fillable ? formBlock(app) : ''}
       <div class="actions">
-        <button class="main" data-decide="applied">Applied</button>
+        ${app.fillable ? '<button class="main" data-fill>Fill & open</button>' : ''}
+        <button${app.fillable ? '' : ' class="main"'} data-decide="applied">Applied</button>
         <button data-decide="rejected">Not for me</button>
         <button data-decide="gone">Job gone</button>
       </div>
     </article>`;
+}
+
+// Opens the form with a one-application link; the userscript fills it, the user checks and submits
+async function fillAndOpen(button) {
+  const id = button.closest('[data-id]').dataset.id;
+  const tab = window.open('', '_blank');  // opened during the click, or phone browsers block it
+  try {
+    const link = await api(`/applications/${encodeURIComponent(id)}/fill-link`, {});
+    if (!tab) throw new Error('The browser blocked the new tab. Allow pop-ups for this page.');
+    tab.opener = null;  // the job site must not be able to redirect this tab
+    tab.location = link.url;
+    toast('Form opened in a new tab. Check every field, then submit there.');
+  } catch (error) {
+    if (tab) tab.close();
+    throw error;
+  }
 }
 
 function renderPage(data) {
@@ -307,6 +348,8 @@ async function run(action, button) {
 }
 
 document.addEventListener('click', event => {
+  const fill = event.target.closest('button[data-fill]');
+  if (fill) return run(() => fillAndOpen(fill), fill);
   const button = event.target.closest('button[data-decide], button[data-save]');
   if (button) run(() => button.dataset.decide ? decide(button) : saveStatus(button), button);
 });

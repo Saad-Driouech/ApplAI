@@ -1,0 +1,302 @@
+{
+ "absolute_url": "https://helsing.ai/jobs/4516967101?gh_jid=4516967101",
+ "data_compliance": [
+  {
+   "type": "gdpr",
+   "requires_consent": false,
+   "requires_processing_consent": false,
+   "requires_retention_consent": false,
+   "retention_period": null,
+   "demographic_data_consent_applies": false
+  }
+ ],
+ "internal_job_id": 4299765101,
+ "location": {
+  "name": "Berlin; London; Munich; Paris"
+ },
+ "metadata": [
+  {
+   "id": 7229084101,
+   "name": "Confidential role",
+   "value": false,
+   "value_type": "yes_no"
+  }
+ ],
+ "id": 4516967101,
+ "updated_at": "2026-12-07T04:30:39-05:00",
+ "requisition_id": "218",
+ "title": "Deployed AI Engineer",
+ "company_name": "Helsing",
+ "first_published": "2025-01-13T12:15:06-05:00",
+ "language": "en",
+ "application_deadline": null,
+ "content": "<p>Trimmed for the test fixture.</p>",
+ "departments": [
+  {
+   "id": 4056019101,
+   "name": "Deployed Engineering",
+   "child_ids": [],
+   "parent_id": 4016411101
+  }
+ ],
+ "offices": [
+  {
+   "id": 4007986101,
+   "name": "Berlin",
+   "location": "Berlin, Germany",
+   "child_ids": [],
+   "parent_id": 4017954101
+  },
+  {
+   "id": 4007984101,
+   "name": "London",
+   "location": "London, United Kingdom",
+   "child_ids": [],
+   "parent_id": 4017953101
+  },
+  {
+   "id": 4007985101,
+   "name": "Munich",
+   "location": "München, Germany",
+   "child_ids": [],
+   "parent_id": 4017954101
+  },
+  {
+   "id": 4007987101,
+   "name": "Paris",
+   "location": "Paris, France",
+   "child_ids": [],
+   "parent_id": 4017955101
+  }
+ ],
+ "ai_disclaimer": null,
+ "include_ai_disclaimer": null,
+ "ai_opt_out_request_url": null,
+ "compliance": null,
+ "demographic_questions": null,
+ "questions": [
+  {
+   "description": null,
+   "label": "First Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "first_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Last Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "last_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Email",
+   "required": true,
+   "fields": [
+    {
+     "name": "email",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Phone",
+   "required": false,
+   "fields": [
+    {
+     "name": "phone",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Resume/CV",
+   "required": false,
+   "fields": [
+    {
+     "name": "resume",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "resume_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": "<p>Policy can be found <a href=\"https://helsing.ai/candidate-privacy-and-confidentiality-regime/\" target=\"_blank\" rel=\"noopener\">here</a></p>",
+   "label": "I have reviewed and understood Helsing's privacy and confidentiality regime. By entering the recruitment process, I consent to the processing of my data as outlined in the policy below",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_6551047101",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 32093729101
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Do you currently hold national security clearance?\nIf yes, please indicate: Country & Level",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_6551048101",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "What is your country of residence? ",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_6551049101",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Do you hold the applicable right to work in the country where the role is located?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_6551050101",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": "<p>Please let us know the closest Helsing office that you wish to apply to</p>",
+   "label": "Which office would you be applying to? ",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_6551051101",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Berlin",
+       "value": 62600702101
+      },
+      {
+       "label": "London",
+       "value": 62600703101
+      },
+      {
+       "label": "Munich",
+       "value": 62600704101
+      },
+      {
+       "label": "Paris",
+       "value": 62600705101
+      },
+      {
+       "label": "Plymouth",
+       "value": 62600706101
+      },
+      {
+       "label": "Stockholm",
+       "value": 62600707101
+      },
+      {
+       "label": "Tallinn",
+       "value": 62600708101
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Are you open to relocation? ",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_6551052101",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "What is your notice period?",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_6551055101",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": "<p><!--StartFragment--></p>\n<p>Your participation is entirely voluntary and will not impact your candidacy. Please see more information on our privacy policy&nbsp;<a href=\"https://helsing.ai/candidate-privacy-and-confidentiality-regime\">here</a>.&nbsp;</p>\n<p><!--EndFragment--></p>",
+   "label": "To ensure the most effective and engaging interview experience for both you and our interviewers, we offer the option to utilise Metaview, our interview recording platform. Should you choose to opt-in by clicking 'Yes', an audio-only recording of your interview will be saved, allowing our team to review discussions thoroughly and maintain focus. You retain the right to opt-out of this feature at any point. Please be assured that any video feed will not be recorded or stored. ",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_7800340101",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "location_questions": []
+}

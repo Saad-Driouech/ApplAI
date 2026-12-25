@@ -1,0 +1,378 @@
+{
+ "data": {
+  "jobPosting": {
+   "id": "6b175aec-f934-4e19-9c0a-3bbc6c3b4825",
+   "title": "Pre-Sales Builder / AI Automation Intern",
+   "departmentName": "Product & Technology",
+   "departmentExternalName": "Product & Technology",
+   "locationName": "Munich",
+   "locationAddress": null,
+   "workplaceType": "OnSite",
+   "employmentType": "Intern",
+   "descriptionHtml": "<p>Trimmed for the test fixture.</p>",
+   "isListed": true,
+   "isConfidential": false,
+   "teamNames": [
+    "Product & Technology"
+   ],
+   "secondaryLocationNames": [],
+   "compensationTierSummary": null,
+   "compensationTiers": [],
+   "applicationDeadline": null,
+   "compensationTierGuideUrl": null,
+   "scrapeableCompensationSalarySummary": null,
+   "compensationPhilosophyHtml": null,
+   "applicationLimitCalloutHtml": null,
+   "shouldAskForTextingConsent": false,
+   "shouldAskForWhatsAppConsent": false,
+   "candidateTextingPrivacyPolicyUrl": null,
+   "candidateTextingTermsAndConditionsUrl": null,
+   "legalEntityNameForTextingConsent": "Tacto Technology GmbH",
+   "automatedProcessingLegalNotice": null,
+   "__typename": "JobPostingDetails",
+   "applicationForm": {
+    "id": "e60aae6c-0969-43c3-bded-c5303dca0570",
+    "formControls": [
+     {
+      "identifier": "33ff049e-b844-4d65-9320-bec4edf60851",
+      "title": "Submit",
+      "__typename": "FormControl"
+     }
+    ],
+    "errorMessages": [],
+    "formErrors": [],
+    "sections": [
+     {
+      "title": null,
+      "descriptionHtml": null,
+      "fieldEntries": [
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570__systemfield_name",
+        "field": {
+         "id": "82d7871d-ff32-47bb-9911-23314742c4b5",
+         "path": "_systemfield_name",
+         "humanReadablePath": "Name",
+         "title": "Full Name",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": "<p>Please enter your first name and last name</p>",
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570__systemfield_email",
+        "field": {
+         "id": "40775623-e5fa-4997-8a04-feddeb8146a0",
+         "path": "_systemfield_email",
+         "humanReadablePath": "Email",
+         "title": "Email",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Email",
+         "__autoSerializationID": "EmailField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_e2bc9f5a-6c82-4fbf-9dea-bf5aec9ae169",
+        "field": {
+         "id": "65a2675c-ff71-47b7-9e7f-7a6e5a9fb308",
+         "path": "e2bc9f5a-6c82-4fbf-9dea-bf5aec9ae169",
+         "humanReadablePath": "",
+         "title": "Phone Number",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Phone",
+         "__autoSerializationID": "PhoneField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_6252af84-df6d-42ff-9cbe-a25600b1f8a6",
+        "field": {
+         "id": "1cf1303a-21b7-4ce5-a856-9e611637b0bd",
+         "path": "6252af84-df6d-42ff-9cbe-a25600b1f8a6",
+         "humanReadablePath": "",
+         "title": "LinkedIn",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570__systemfield_resume",
+        "field": {
+         "id": "f85291b2-1fe3-47c8-9b6a-0a6872a66838",
+         "path": "_systemfield_resume",
+         "humanReadablePath": "Resume",
+         "title": "CV",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": "<p>Accepted file types: pdf, doc, docx, txt, rtf</p>",
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_8ae5004d-1ee6-4234-9493-8efa3bdde707",
+        "field": {
+         "id": "0641d84e-7f16-4e2c-b301-25a8fbf23cbd",
+         "path": "8ae5004d-1ee6-4234-9493-8efa3bdde707",
+         "humanReadablePath": "",
+         "title": "Cover Letter (Optional)",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "fieldValue": null,
+        "isRequired": false,
+        "descriptionHtml": "<p>Accepted file types: pdf, doc, docx, txt, rtf</p>",
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_8fa07c8e-4ec0-416d-a269-a499dfe440bc",
+        "field": {
+         "id": "a4806b6e-4a9a-4af5-b3ce-dbc088d7b98b",
+         "path": "8fa07c8e-4ec0-416d-a269-a499dfe440bc",
+         "humanReadablePath": "",
+         "title": "Preferred Start Date",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Date",
+         "__autoSerializationID": "DateField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_9f4da596-4640-4a13-8b2c-9139ef540ab6",
+        "field": {
+         "id": "2d12f8d3-5b61-438f-9ac7-aa8d52e6f504",
+         "path": "9f4da596-4640-4a13-8b2c-9139ef540ab6",
+         "humanReadablePath": "",
+         "title": "How did you first hear about Tacto?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "LongText",
+         "__autoSerializationID": "LongTextField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       }
+      ],
+      "isHidden": null,
+      "__typename": "FormSectionRender"
+     },
+     {
+      "title": null,
+      "descriptionHtml": null,
+      "fieldEntries": [
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_a4f7e07d-9c77-45b6-bef5-effb2fa4a96a",
+        "field": {
+         "id": "5ddf0017-1a0f-4834-be7b-2390da1b6ac9",
+         "path": "a4f7e07d-9c77-45b6-bef5-effb2fa4a96a",
+         "humanReadablePath": "",
+         "title": "Are you legally authorized to work in Germany?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_122011bd-c719-43ec-9c2b-d67634754ec0",
+        "field": {
+         "id": "5ddf0017-1a0f-4834-be7b-2390da1b6ac9",
+         "path": "122011bd-c719-43ec-9c2b-d67634754ec0",
+         "humanReadablePath": "",
+         "title": "Are you available to work 4-5 days from our Munich office?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       },
+       {
+        "id": "e60aae6c-0969-43c3-bded-c5303dca0570_039b0d93-4be0-4d6c-ad35-3a6e335ece25",
+        "field": {
+         "id": "6f373615-a2ba-4e30-9494-4a437c76f1a3",
+         "path": "039b0d93-4be0-4d6c-ad35-3a6e335ece25",
+         "humanReadablePath": "",
+         "title": "What is your  proficiency in German?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "ValueSelect",
+         "selectableValues": [
+          {
+           "label": "C2/Native",
+           "value": "C2/Native"
+          },
+          {
+           "label": "C1",
+           "value": "C1"
+          },
+          {
+           "label": "B2",
+           "value": "B2"
+          },
+          {
+           "label": "B1",
+           "value": "B1"
+          },
+          {
+           "label": "A1/2",
+           "value": "A1/2"
+          }
+         ],
+         "__autoSerializationID": "ValueSelectField"
+        },
+        "fieldValue": null,
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null,
+        "__typename": "FormFieldEntry"
+       }
+      ],
+      "isHidden": null,
+      "__typename": "FormSectionRender"
+     }
+    ],
+    "sourceFormDefinitionId": "99caf4e4-972d-4385-a29b-1627d9efe9d8",
+    "__typename": "FormRender"
+   },
+   "surveyForms": [
+    {
+     "id": "ec82829f-65d1-48b6-b107-b4f8b0fc4ab9",
+     "formControls": [
+      {
+       "identifier": "a0a85907-29fd-4aef-a84f-9c7cb8098431",
+       "title": "Submit",
+       "__typename": "FormControl"
+      }
+     ],
+     "errorMessages": [],
+     "formErrors": [],
+     "sections": [
+      {
+       "title": null,
+       "descriptionHtml": null,
+       "fieldEntries": [
+        {
+         "id": "ec82829f-65d1-48b6-b107-b4f8b0fc4ab9__systemfield_data_consent_ack",
+         "field": {
+          "id": "60e82c33-9d2b-4e8a-838e-36dc265591eb",
+          "path": "_systemfield_data_consent_ack",
+          "humanReadablePath": "Future Contact Consent",
+          "title": "Data Consent",
+          "isNullable": false,
+          "isPrivate": false,
+          "isDeactivated": false,
+          "isMany": false,
+          "metadata": {},
+          "type": "ValueSelect",
+          "selectableValues": [
+           {
+            "label": "I agree",
+            "value": "data_consent_ack"
+           },
+           {
+            "label": "No, I do not agree",
+            "value": "data_consent_decline"
+           }
+          ],
+          "__autoSerializationID": "ValueSelectField"
+         },
+         "fieldValue": null,
+         "isRequired": true,
+         "descriptionHtml": "<p>Do you agree to allow Tacto Technology GmbH to contact you about job opportunities for up to 2 years?</p><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://www.tacto.ai/de/datenschutz-bewerbungen\">Recruiting Privacy Policy</a></p>",
+         "isHidden": null,
+         "__typename": "FormFieldEntry"
+        }
+       ],
+       "isHidden": null,
+       "__typename": "FormSectionRender"
+      }
+     ],
+     "sourceFormDefinitionId": "90743e66-5304-44ad-91ce-b3667bffc542",
+     "__typename": "FormRender"
+    }
+   ],
+   "recaptchaAction": "job_apply_low"
+  }
+ }
+}

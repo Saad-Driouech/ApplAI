@@ -211,6 +211,14 @@ The dashboard is served over Tailscale only, with HTTPS on port 8443 (Caddy uses
 3. Install Tailscale on your phone and sign in with the same account.
 4. Open `https://<server>.<tailnet>.ts.net:8443` on each device and enter `APPLAI_API_KEY` once. A new key logs every device out.
 
+### Form filler
+
+**Fill & open** needs the ApplAI userscript in the browser where you apply. `DASHBOARD_URL` in `config/.env` must be set: the script talks only to that address.
+
+- **Computer (Chrome, Edge or Firefox):** install Tampermonkey. In Chrome, open `chrome://extensions` → Tampermonkey → Details and turn on **Allow User Scripts**. Then open `https://<server>.<tailnet>.ts.net:8443/userscript/applai-fill.user.js` and click Install.
+- **iPhone:** install the free **Userscripts** app (App Store, by Justin Wasack), open it once and choose a folder. Turn it on under Settings → Apps → Safari → Extensions → Userscripts and allow it on all websites. Then open the same `.user.js` address in Safari → ᴀA → Userscripts → Install. Use the dashboard in Safari: Chrome on iOS can't run extensions.
+- **Updates:** they come through the script's update link. Tampermonkey checks about once a day; click the script's *Last updated* value to check now.
+
 ## Checks
 
 - The dashboard opens on your phone over mobile data with Tailscale on, and doesn't with it off.
@@ -224,6 +232,7 @@ The dashboard is served over Tailscale only, with HTTPS on port 8443 (Caddy uses
 - An external port scan shows only 80 and 443, and SSH works only over the tailnet.
 - Sync works both ways. Editing the same file on both sides while one is offline leaves a `.sync-conflict` copy.
 - "Applied" in the dashboard files the documents on the server, and they appear on your computer.
+- **Fill & open** on an application with prepared answers fills its Greenhouse or Ashby form, on the computer and in Safari on the iPhone. After you submit, the panel says "Recorded as sent in ApplAI".
 - With your computer off, the connector works from another device (for example the mobile app on a cellular network).
 - The connector still works after an hour, and after `docker compose ... restart mcp`.
 

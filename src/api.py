@@ -48,9 +48,16 @@ Dashboard:
   POST /applications/{id}/decision        — dismiss an application that was not sent
   GET  /applications/{id}/documents/{cv|cover_letter} — its PDF
 
+Application forms (Claude answers them; the user's browser fills them; the user submits):
+  GET  /applications/{id}/form            — the form's questions, the job, the profile and the answer rules
+  POST /applications/{id}/form/answers    — store Claude's answers after checking them
+  POST /applications/{id}/fill-link       — the form's link with a token for the browser filler
+  GET  /fill/{token}                      — what the filler fills (and /documents/{kind}, /submitted, /fields)
+  GET  /userscript/applai-fill.user.js    — the browser filler itself
+
 Without LLM keys, /score, /generate, /jobs/score and /jobs/generate return 503.
-All routes except /, /login, /health and /discord/interactions (Ed25519-verified)
-require the X-API-Key header or the login cookie.
+All routes except /, /login, /health, /userscript/*, /fill/{token}/* (the token is the credential)
+and /discord/interactions (Ed25519-verified) require the X-API-Key header or the login cookie.
 """
 from __future__ import annotations
 
@@ -63,18 +70,22 @@ import re
 import secrets
 import subprocess
 import time
+from dataclasses import asdict
 from pathlib import Path
 from datetime import datetime
 from threading import Lock
 from typing import Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 import src.drafts as drafts
+import src.forms.service as forms
 import src.logger as logger_module
 from src.applications import decisions
+from src.forms.answers import FORM_RULES, AnswerError
+from src.forms.reader import locate
 from src.config import get as get_config
 import src.database as db
 from src.logger import audit, get_logger
@@ -95,6 +106,14 @@ from src.api_models import (
     DraftRequest,
     DraftResponse,
     DuplicatesResponse,
+    FillData,
+    FillDocument,
+    FillFieldsReport,
+    FillLinkResponse,
+    FillSubmittedRequest,
+    FormAnswersRequest,
+    FormAnswersResponse,
+    FormContext,
     GenerateRequest,
     GenerateResponse,
     GenerationContext,
@@ -246,6 +265,11 @@ def dashboard():
         waiting = [dict(r) for r in db.list_waiting_applications(conn)]
     for app in waiting:
         app["revised"] = (pending_dir(cfg.paths.working_dir, app["application_id"]) / f"{PREVIOUS}cv.pdf").is_file()
+        external_id = app.pop("external_id", "")
+        app["form"] = forms.summary(cfg.paths.db_path, app["application_id"])
+        # Only ApplAI's own documents can be uploaded; hand-prepared applications are applied to by hand
+        app["fillable"] = bool(app["generated_at"]) and (
+            app["form"] is not None or locate(app["source"], external_id, app["source_url"]) is not None)
     with db.get_conn(cfg.paths.db_path) as conn:
         active = [dict(r) for status in ("offer", "interviewing")
                   for r in db.list_applications(conn, app_status=status)]
@@ -1011,17 +1035,22 @@ def update_application_status(application_id: str, req: StatusRequest):
     Record a status change (and optionally the priority) and file the application's generated documents.
     The same status again only retries the filing.
     """
-    cfg = _get_cfg()
+    return _set_status(_get_cfg(), application_id, req.status, changed_at=req.changed_at, note=req.note,
+                       priority=req.priority)
+
+
+def _set_status(cfg, application_id: str, status: str, *, changed_at: Optional[str] = None,
+                note: Optional[str] = None, priority: Optional[str] = None) -> StatusResponse:
     try:
         with db.get_conn(cfg.paths.db_path) as conn:
             changed = db.set_application_status(
-                conn, application_id, req.status, changed_at=req.changed_at or db._now(), note=req.note,
+                conn, application_id, status, changed_at=changed_at or db._now(), note=note,
             )
-            if req.priority:
-                db.set_priority(conn, application_id, req.priority)
+            if priority:
+                db.set_priority(conn, application_id, priority)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    audit("application_status", app_id=application_id, status=req.status, changed=changed)
+    audit("application_status", app_id=application_id, status=status, changed=changed)
     filing_error = decisions.file_sent(cfg, application_id)
     with db.get_conn(cfg.paths.db_path) as conn:
         application = _application(conn, application_id)
@@ -1153,6 +1182,142 @@ def application_document(application_id: str, kind: DocumentKind, filename: str)
     path, name = _document(application_id, kind)
     return FileResponse(path, media_type="application/pdf", content_disposition_type="inline", filename=name,
                         headers=_NO_STORE)
+
+
+# ── Application forms (Claude answers, the user's browser fills, the user submits) ──
+
+
+@app.get("/applications/{application_id}/form", dependencies=_auth, response_model=FormContext)
+def form_context(application_id: str, refresh: bool = Query(False, description="Read the form from the ATS again")):
+    """What Claude needs to answer the application's form: its questions, the job, the profile and the rules."""
+    cfg = _get_cfg()
+    with db.get_conn(cfg.paths.db_path) as conn:
+        row = db.get_application(conn, application_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Application {application_id} not found")
+        job = conn.execute("SELECT description, salary_info, score_reasoning FROM jobs WHERE id = ?",
+                           (row["job_id"],)).fetchone()
+    base = {k: row[k] for k in ("application_id", "job_id", "company", "title", "city", "country", "score")}
+    base.update(score_reasoning=job["score_reasoning"], description=_clean_description(job["description"]),
+                profile=load_cv_summary(cfg), rules=FORM_RULES)
+    try:
+        form = forms.ensure_form(cfg.paths.db_path, application_id, refresh=refresh)
+    except forms.FormUnavailable as exc:
+        return FormContext(**base, salary_info=job["salary_info"] or "", unavailable=str(exc))
+    return FormContext(
+        **base,
+        salary_info="; ".join(filter(None, [job["salary_info"], form["compensation"]])),
+        ats=form["ats"],
+        apply_url=form["apply_url"],
+        fields=[asdict(f) for f in forms.fields(form)],
+        defaults=[a.as_dict() for a in forms.defaults(form).values()],
+        answers=forms.stored_answers(form),
+    )
+
+
+@app.post("/applications/{application_id}/form/answers", dependencies=_auth, response_model=FormAnswersResponse)
+def record_form_answers(application_id: str, req: FormAnswersRequest):
+    """Store Claude's answers after checking them against the form; returns what the filler will fill."""
+    cfg = _get_cfg()
+    try:
+        plan = forms.record_answers(cfg.paths.db_path, application_id, [a.model_dump() for a in req.answers],
+                                    revise=req.revise)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (forms.NotWaiting, forms.AnswersExist, forms.FormUnavailable) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except AnswerError as exc:
+        raise HTTPException(status_code=422, detail="Fix these answers: " + "; ".join(exc.problems))
+    audit("form_answered", app_id=application_id, answers=len(req.answers), revise=req.revise)
+    return FormAnswersResponse(application_id=application_id, **plan)
+
+
+@app.post("/applications/{application_id}/fill-link", dependencies=_auth, response_model=FillLinkResponse)
+def fill_link(application_id: str):
+    """The form's link with a token that lets the browser filler read this one application's answers."""
+    cfg = _get_cfg()
+    try:
+        url, expires_at = forms.issue_link(cfg.paths.db_path, application_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (forms.NotWaiting, forms.FormUnavailable) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    audit("fill_link", app_id=application_id)
+    return FillLinkResponse(url=url, expires_at=expires_at)
+
+
+def _filling(token: str):
+    """The form and application a filler token opens; the token is the only credential of these routes."""
+    cfg = _get_cfg()
+    form = forms.form_for_token(cfg.paths.db_path, token)
+    if form is None:
+        raise HTTPException(status_code=404, detail="This link expired or was replaced: open the form again from "
+                                                    "the ApplAI dashboard")
+    with db.get_conn(cfg.paths.db_path) as conn:
+        application = db.get_application(conn, form["application_id"])
+    return cfg, form, application
+
+
+@app.get("/fill/{token}", response_model=FillData)
+def fill_data(token: str):
+    """What the browser filler fills, for the application the token belongs to."""
+    cfg, form, application = _filling(token)
+    if application["app_status"] is not None:
+        raise HTTPException(status_code=409, detail="This application is already recorded as sent")
+    documents = {}
+    for kind in ("cv", "cover_letter"):
+        try:
+            _, name = _document(application["application_id"], kind)
+        except HTTPException:
+            continue
+        documents[kind] = FillDocument(url=f"/fill/{quote(token, safe='')}/documents/{kind}", filename=name)
+    with db.get_conn(cfg.paths.db_path) as conn:
+        db.mark_form(conn, form["application_id"], "filled_at")
+    audit("form_filled", app_id=form["application_id"])
+    return FillData(application_id=form["application_id"], ats=form["ats"], company=application["company"],
+                    title=application["title"], documents=documents,
+                    field_keys=[f.key for f in forms.fields(form)], **forms.fill_plan(form))
+
+
+@app.get("/fill/{token}/documents/{kind}", response_class=FileResponse)
+def fill_document(token: str, kind: Literal["cv", "cover_letter"]):
+    _, form, _ = _filling(token)
+    path, name = _document(form["application_id"], kind)
+    return FileResponse(path, media_type="application/pdf", filename=name, headers=_NO_STORE)
+
+
+@app.post("/fill/{token}/submitted")
+def fill_submitted(token: str, req: FillSubmittedRequest):
+    """The filler saw the ATS's confirmation after the user submitted: record the application as sent."""
+    cfg, form, application = _filling(token)
+    result = None
+    if application["app_status"] is None:
+        result = _set_status(cfg, form["application_id"], "applied", note="Sent with the ApplAI form filler")
+    with db.get_conn(cfg.paths.db_path) as conn:
+        db.mark_form(conn, form["application_id"], "submitted_at")
+    audit("form_submitted", app_id=form["application_id"], confirmation=req.confirmation[:200])
+    return {"recorded": result is not None and result.changed,
+            "folder_path": result.application.folder_path if result else application["folder_path"],
+            "filing_error": result.filing_error if result else None}
+
+
+@app.post("/fill/{token}/fields", status_code=204)
+def fill_fields(token: str, req: FillFieldsReport):
+    """Fields the filler found on the page that the form ApplAI read did not list."""
+    cfg, form, _ = _filling(token)
+    with db.get_conn(cfg.paths.db_path) as conn:
+        db.mark_form(conn, form["application_id"], "reported_json", json.dumps(req.fields)[:20_000])
+
+
+@app.get("/userscript/applai-fill.user.js", include_in_schema=False)
+def userscript():
+    """The browser filler for Tampermonkey or the Userscripts app; it holds no secret, only the dashboard's address."""
+    base = (_get_cfg().dashboard_url or "").rstrip("/")
+    if not base.startswith("https://"):
+        raise HTTPException(status_code=503, detail="DASHBOARD_URL is not configured")
+    source = (Path(__file__).parent / "static" / "applai-fill.user.js").read_text(encoding="utf-8")
+    script = source.replace("__APPLAI_BASE__", base).replace("__APPLAI_HOST__", urlsplit(base).hostname or "")
+    return Response(script, media_type="text/javascript; charset=utf-8", headers=_NO_STORE)
 
 
 # ── Company watchlist ─────────────────────────────────────────────────────

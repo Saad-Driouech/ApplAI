@@ -2,7 +2,7 @@
 
 **Automated job application pipeline for AI/ML/Data Science roles.**
 
-Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and collects ready-to-apply packages in a private dashboard for human review. You submit manually — the system never logs into anything as you, stores no passwords, and runs no browser automation.
+Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and collects ready-to-apply packages in a private dashboard for human review. For Greenhouse and Ashby forms, Claude prepares every answer and a userscript in your own browser fills the form. You check it and click submit yourself: the system never submits, never logs into anything as you, and stores no passwords.
 
 ## Architecture
 
@@ -29,6 +29,7 @@ Two ways to run it:
 - **Document generation** — Anthropic API tailors a LaTeX CV and a LaTeX cover letter, both compiled to PDF
 - **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, moved to `{country}/{company}/{role}/` once you applied, deleted when you dismiss the job
 - **Dashboard** — One page for phone and computer: applications waiting for you (score, reasoning, job link, PDFs) with **Applied**, **Not for me** and **Job gone**, interviews and offers, recent status changes, and every application with its history
+- **Form filling** — For postings on Greenhouse and Ashby, ApplAI reads the form's questions from the public ATS API and Claude answers all of them, salary included (researched for the company and city, never below your floor). **Fill & open** in the dashboard opens the form, and the ApplAI userscript (Tampermonkey on a computer, the Userscripts app in Safari on an iPhone) fills it in your browser. Salary, notice period, start date, demographic questions and consent to future contact are filled only when the form requires them. You submit; the userscript sees the confirmation and ApplAI records the application as sent
 - **Discord notifications** — One message per run with the new applications and a link to the dashboard
 - **Security-first design** — 5-stage JD sanitizer, LaTeX safety checks, Ed25519 Discord signature verification, parameterized SQL
 - **n8n orchestration** — 12-hour cron workflow triggers all pipeline phases via HTTP
@@ -178,6 +179,16 @@ Claude-authored flow (Claude scores and writes through the MCP server; ApplAI st
 | `GET` | `/drafts/{draft_id}` | A draft's job, score, page counts and warnings |
 | `POST` | `/drafts/{draft_id}/commit` | Create or queue the job and register the draft as an application that waits in the dashboard. A draft made with `revise=true` replaces the documents of the application that waits instead, and keeps the replaced ones as `previous_*` |
 
+Application forms (Claude answers, your browser fills, you submit):
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/applications/{id}/form` | The posting's form questions (read once from Greenhouse or Ashby; `?refresh=true` reads again), the job, profile defaults, recorded answers and the answer rules; `unavailable` says why there is no form |
+| `POST` | `/applications/{id}/form/answers` | Store Claude's answers after checking them against the fields (`revise=true` to replace); returns what will be filled, left empty, or left to you |
+| `POST` | `/applications/{id}/fill-link` | The form's link with a token, valid 2 hours, for this application only; a new link replaces the old one |
+| `GET` | `/fill/{token}` | What the userscript fills, plus `/fill/{token}/documents/{cv\|cover_letter}`, `POST /fill/{token}/submitted` (records the application as sent) and `POST /fill/{token}/fields` (fields on the page ApplAI didn't know) |
+| `GET` | `/userscript/applai-fill.user.js` | The userscript; it holds no secret, only the dashboard's address |
+
 Company watchlist (public ATS job boards that every scrape reads):
 
 | Method | Endpoint | Description |
@@ -189,7 +200,7 @@ Company watchlist (public ATS job boards that every scrape reads):
 
 To seed the watchlist from your application folders and `src/scrapers/watchlist_suggestions.txt`, run `docker compose exec applai-api python -m src.scrapers.seed_watchlist`. It writes a review file next to the database and changes nothing. Check the guessed boards (a guess can hit a different company with a similar name), set `"watch"` per entry, then run the command again with `--apply <file>`.
 
-All routes except `/`, `/login`, `/health` and `/discord/interactions` require the `X-API-Key` header or the login cookie. A phase that is already running returns `409`. The `/jobs/*`, `/scoring/*`, `/generation/*` and `/drafts/*` routes back the MCP server and use typed request/response models (see `/docs`).
+All routes except `/`, `/login`, `/health`, `/userscript/*`, `/fill/{token}/*` (the token is the credential) and `/discord/interactions` require the `X-API-Key` header or the login cookie. A phase that is already running returns `409`. The `/jobs/*`, `/scoring/*`, `/generation/*` and `/drafts/*` routes back the MCP server and use typed request/response models (see `/docs`).
 
 ### MCP server
 
@@ -277,7 +288,8 @@ applai/
 
 ## Security
 
-- **No auto-submission** — System prepares everything; you click submit
+- **No auto-submission** — System prepares everything and the userscript fills the form in your own browser; you click submit. It never clicks submit, and it solves no CAPTCHA
+- **Fill links** — Tailnet only, a random token valid 2 hours for one application, stored hashed; the userscript removes it from the address as soon as it starts (at document start)
 - **JD sanitization** — 5-stage pipeline strips prompt injection, hidden Unicode, and LaTeX exploits before any LLM sees the text
 - **API key** — All pipeline and data routes require `X-API-Key` (constant-time compare, fails closed when unset) or the dashboard's login cookie, which doesn't contain the key
 - **Dashboard** — Loads nothing from other sites, escapes all job text, and serves only PDFs inside the working directory

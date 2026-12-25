@@ -1,0 +1,302 @@
+// ==UserScript==
+// @name         ApplAI form filler
+// @namespace    applai
+// @version      1.0.0
+// @description  Fills Ashby and Greenhouse application forms with the answers ApplAI prepared. You check and submit.
+// @match        https://jobs.ashbyhq.com/*
+// @match        https://job-boards.greenhouse.io/*
+// @match        https://boards.greenhouse.io/*
+// @grant        GM.xmlHttpRequest
+// @grant        GM_xmlhttpRequest
+// @connect      __APPLAI_HOST__
+// @run-at       document-start
+// @noframes
+// @updateURL    __APPLAI_BASE__/userscript/applai-fill.user.js
+// @downloadURL  __APPLAI_BASE__/userscript/applai-fill.user.js
+// ==/UserScript==
+
+// Runs only on a form opened with "Fill & open" in the ApplAI dashboard. It never clicks Submit: after the user
+// submits, it watches for the confirmation and tells ApplAI, which records the application as sent.
+(function () {
+  "use strict";
+  const BASE = "__APPLAI_BASE__";
+  const STORE = "applai-fill";
+  const SUBMIT_WINDOW_MS = 10 * 60 * 1000;
+  const SUCCESS = /thank you for (applying|your application)|application (has been |was )?(successfully )?(submitted|received)|successfully submitted|we('ve| have) received your application/i;
+
+  // ── The link's token: read it before the page's scripts run, then remove it from the address ──
+  const here = location.pathname + location.search;
+  const match = location.hash.match(/applai=([A-Za-z0-9_-]{20,100})/);
+  if (match) {
+    sessionStorage.setItem(STORE, JSON.stringify({ token: match[1], page: here }));
+    history.replaceState(history.state, "", here);
+  }
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(STORE) || "null"); } catch { saved = null; }
+  if (!saved || !saved.token) return;
+  const onFormPage = saved.page === here;
+  const submittedAt = Number(sessionStorage.getItem(STORE + ":submit-clicked") || 0);
+  const awaitingConfirmation = submittedAt && Date.now() - submittedAt < SUBMIT_WINDOW_MS;
+  if (!onFormPage && !awaitingConfirmation) return;
+
+  // ── Helpers ──
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const digits = (s) => (s || "").replace(/\D/g, "");
+  async function waitFor(fn, ms = 20000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(250); }
+    return null;
+  }
+  function gm(method, path, { responseType = "text", body } = {}) {
+    return new Promise((resolve, reject) => {
+      const fn = (typeof GM !== "undefined" && GM.xmlHttpRequest) ||
+        (typeof GM_xmlhttpRequest !== "undefined" && GM_xmlhttpRequest);
+      if (!fn) return reject(new Error("This userscript manager can't make requests"));
+      fn({
+        method, url: BASE + path, responseType, timeout: 30000,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        data: body ? JSON.stringify(body) : undefined,
+        onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r) : reject(new Error(detail(r)))),
+        onerror: () => reject(new Error("ApplAI is not reachable. Is Tailscale on?")),
+        ontimeout: () => reject(new Error("ApplAI did not answer in time")),
+      });
+    });
+  }
+  function detail(r) {
+    try { return JSON.parse(r.responseText).detail || `ApplAI answered ${r.status}`; } catch { return `ApplAI answered ${r.status}`; }
+  }
+  function setValue(el, value) {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    el.focus();
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    el.blur();
+  }
+  function attach(input, file) {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  // React comboboxes (react-select) only open on the whole sequence a real click sends
+  function press(el) {
+    const r = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1,
+      clientX: r.left + 5, clientY: r.top + r.height / 2, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    el.dispatchEvent(new PointerEvent("pointerdown", o));
+    el.dispatchEvent(new MouseEvent("mousedown", o));
+    el.focus();
+    el.dispatchEvent(new PointerEvent("pointerup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("mouseup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { ...o, buttons: 0 }));
+  }
+  async function pickOption(input, value) {
+    press(input);
+    const option = await waitFor(() => [...document.querySelectorAll("[role=option]")]
+      .filter((n) => n.getBoundingClientRect().height > 0).find((n) => clean(n.textContent) === value), 4000);
+    if (!option) return "option not offered on the page";
+    option.click();
+    await sleep(400);
+    return true;
+  }
+  const textLike = (t) => ["text", "email", "phone", "number"].includes(t);
+  const sameValue = (e, v) => (e.type === "phone" ? digits(v) === digits(e.value) : clean(v) === clean(e.value));
+
+  // ── Panel (shadow DOM, so the page's CSS can't reach it) ──
+  let shadow;
+  function panel(title) {
+    const host = document.createElement("div");
+    host.style.cssText = "all:initial;position:fixed;top:8px;right:8px;z-index:2147483647";
+    shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>
+      .p{display:block;width:min(380px,92vw);max-height:75vh;overflow:auto;background:#14201a;color:#ece7da;
+         font:13px/1.45 -apple-system,system-ui,sans-serif;padding:12px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+      .l{display:block;margin:2px 0}.h{margin:8px 0 2px;font-weight:600}
+      .ok{color:#8fc7a8}.err{color:#f2a08a}.warn{color:#f0cf7a}.soft{color:#a3a696}
+      button{float:right;background:#2a3a31;color:#ece7da;border:0;border-radius:4px;font:inherit;padding:2px 8px}
+    </style><div class="p"><button>hide</button><b></b><div id="log"></div></div>`;
+    shadow.querySelector("b").textContent = title;
+    shadow.querySelector("button").onclick = () => { host.style.display = "none"; };
+    document.body.appendChild(host);
+  }
+  function line(text, kind = "", heading = false) {
+    const el = document.createElement("div");
+    el.className = `l ${kind} ${heading ? "h" : ""}`;
+    el.textContent = text;
+    shadow.getElementById("log").appendChild(el);
+  }
+
+  // ── Adapters: find and set one field ──
+  const ashby = {
+    ready: () => document.querySelector("[data-field-path]"),
+    box: (key) => document.querySelector(`[data-field-path="${CSS.escape(key)}"]`) ||
+      document.querySelector(`[name="${CSS.escape(key)}"], [name$="_${CSS.escape(key)}"]`)?.closest("fieldset, [data-field-path]"),
+    pageKeys: () => [...document.querySelectorAll("[data-field-path]")].map((n) => n.getAttribute("data-field-path")),
+    async fill(e, file) {
+      const box = this.box(e.key);
+      if (!box) return "not found on the page";
+      if (textLike(e.type) || e.type === "textarea" || e.type === "date") {
+        const el = box.querySelector(e.type === "textarea" ? "textarea" : "input:not([type=file]):not([type=radio]):not([type=checkbox])");
+        if (!el) return "no input found";
+        setValue(el, e.type === "date" ? e.value_us : e.value);
+        await sleep(250);
+        return e.type === "date" || sameValue(e, el.value) || `the page shows "${el.value}"`;
+      }
+      if (e.type === "file") {
+        attach(box.querySelector("input[type=file]"), file);
+        return (await waitFor(() => box.textContent.includes(file.name), 15000)) ? true : "upload not shown";
+      }
+      if (e.type === "boolean") {
+        const button = [...box.querySelectorAll("button")].find((b) => clean(b.textContent) === e.value);
+        if (!button) return "no Yes/No buttons found";
+        button.click();
+        return true;
+      }
+      if (e.type === "select" || e.type === "multiselect") {
+        const values = Array.isArray(e.value) ? e.value : [e.value];
+        for (const value of values) {
+          const label = [...box.querySelectorAll("label")].find((l) => clean(l.textContent) === value);
+          if (label) {
+            const input = document.getElementById(label.htmlFor);
+            if (!input || !input.checked) label.click();
+            continue;
+          }
+          const combo = box.querySelector("input[role=combobox], input");
+          const picked = combo ? await pickOption(combo, value) : "no options found";
+          if (picked !== true) return picked;
+        }
+        return true;
+      }
+      return "can't fill this type";
+    },
+  };
+
+  const greenhouse = {
+    ready: () => document.getElementById("first_name") || document.querySelector("form input"),
+    pageKeys: () => [...new Set([...document.querySelectorAll("input[id^=question_], textarea[id^=question_]")]
+      .map((n) => n.id.replace(/\[\].*$/, "")))],
+    async fill(e, file) {
+      if (e.type === "multiselect") {
+        const boxes = [...document.querySelectorAll(`input[type=checkbox][id^="${CSS.escape(e.key)}"]`)];
+        if (!boxes.length) return "not found on the page";
+        for (const value of e.value) {
+          const box = boxes.find((b) => clean(document.querySelector(`label[for="${CSS.escape(b.id)}"]`)?.textContent) === value)
+            || (boxes.length === 1 ? boxes[0] : null);
+          if (!box) return `option "${value}" not found`;
+          if (!box.checked) box.click();
+        }
+        return true;
+      }
+      const el = document.getElementById(e.key);
+      if (!el) return "not found on the page";
+      if (e.type === "file") {
+        attach(el, file);
+        return (await waitFor(() => document.body.textContent.includes(file.name), 15000)) ? true : "upload not shown";
+      }
+      if (e.type === "select") {
+        const picked = await pickOption(el, e.value);
+        if (picked !== true) return picked;
+        const control = el.closest(".select__control") || el.closest("[class*=control]");
+        return clean(control?.textContent).includes(e.value) || "selection not shown";
+      }
+      setValue(el, e.value);
+      await sleep(200);
+      return sameValue(e, el.value) || `the page shows "${el.value}"`;
+    },
+  };
+
+  // ── Filling ──
+  async function fill() {
+    const adapter = location.host === "jobs.ashbyhq.com" ? ashby : greenhouse;
+    let data;
+    try {
+      data = JSON.parse((await gm("GET", `/fill/${saved.token}`)).responseText);
+    } catch (error) {
+      panel("ApplAI");
+      line(error.message, "err");
+      return;
+    }
+    panel(`ApplAI · ${data.title} at ${data.company}`);
+    if (!(await waitFor(adapter.ready))) { line("The form did not appear on this page.", "err"); return; }
+    await sleep(800);
+
+    const files = {};
+    for (const [kind, doc] of Object.entries(data.documents || {})) {
+      try {
+        const r = await gm("GET", doc.url, { responseType: "arraybuffer" });
+        files[kind] = new File([r.response], doc.filename, { type: "application/pdf" });
+      } catch (error) {
+        line(`Could not get the ${kind === "cv" ? "CV" : "cover letter"}: ${error.message}`, "err");
+      }
+    }
+
+    const failed = [];
+    let filled = 0;
+    for (const entry of data.fill) {
+      const file = entry.type === "file" ? files[entry.value] : null;
+      let result;
+      if (entry.type === "file" && !file) result = "document not available";
+      else {
+        try { result = await adapter.fill(entry, file); } catch (error) { result = error.message; }
+      }
+      if (result === true) filled++; else failed.push(`${entry.label}: ${result}`);
+      await sleep(120);
+    }
+
+    line(`Filled ${filled} of ${data.fill.length} fields.`, filled === data.fill.length ? "ok" : "warn");
+    if (failed.length) { line("Not filled, please fill these yourself:", "err", true); failed.forEach((f) => line(`• ${f}`, "err")); }
+    if (data.missing.length || data.by_hand.length) {
+      line("No answer prepared, fill these yourself:", "warn", true);
+      [...data.missing, ...data.by_hand].forEach((e) => line(`• ${e.label}${e.required ? " (required)" : ""}`, "warn"));
+    }
+    if (data.left_empty.length) {
+      line("Optional, left empty on purpose:", "soft", true);
+      data.left_empty.forEach((e) => line(`• ${e.label}: prepared "${[].concat(e.prepared).join(", ")}"${
+        e.reasoning ? ` (${e.reasoning})` : ""}`, "soft"));
+    }
+    line("Check every field, then click Submit yourself. ApplAI records it once the confirmation shows.", "", true);
+
+    const known = new Set(data.field_keys || []);
+    const extra = adapter.pageKeys().filter((k) => k && !known.has(k)).slice(0, 50);
+    if (extra.length) gm("POST", `/fill/${saved.token}/fields`, { body: { fields: extra.map((key) => ({ key })) } }).catch(() => {});
+  }
+
+  // ── After the user submits: report the confirmation once ──
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest && event.target.closest("button, input[type=submit]");
+    if (button && /submit/i.test(`${button.textContent || ""} ${button.value || ""}`)) {
+      sessionStorage.setItem(STORE + ":submit-clicked", String(Date.now()));
+      watchConfirmation();
+    }
+  }, true);
+
+  let watching = false;
+  async function watchConfirmation() {
+    if (watching || sessionStorage.getItem(STORE + ":reported") === saved.token) return;
+    watching = true;
+    // Greenhouse moves to a confirmation page; Ashby replaces the form with a message
+    const confirmed = await waitFor(() => location.host === "jobs.ashbyhq.com"
+      ? !document.querySelector("[data-field-path]") && SUCCESS.test(document.body ? document.body.innerText : "")
+      : /\/confirmation/.test(location.pathname), 3 * 60 * 1000);
+    watching = false;
+    if (!confirmed) return;
+    sessionStorage.setItem(STORE + ":reported", saved.token);
+    const text = clean((document.body.innerText.match(SUCCESS) || [""])[0]);
+    try {
+      const r = JSON.parse((await gm("POST", `/fill/${saved.token}/submitted`, { body: { url: location.href, confirmation: text } })).responseText);
+      if (!shadow) panel("ApplAI");
+      line(r.filing_error ? `Recorded as sent, but: ${r.filing_error}` : "Recorded as sent in ApplAI.", r.filing_error ? "warn" : "ok", true);
+    } catch (error) {
+      if (!shadow) panel("ApplAI");
+      line(`Submitted, but ApplAI could not record it (${error.message}). Click Applied in the dashboard.`, "err", true);
+    }
+  }
+
+  const start = () => (onFormPage ? fill() : Promise.resolve()).then(() => { if (awaitingConfirmation) watchConfirmation(); });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
+})();

@@ -5,6 +5,7 @@ Schema:
   jobs                — scraped, Claude-added and hand-prepared job records (pipeline status)
   applications        — documents, review decisions and the application status
   application_events  — dated history of application status changes
+  application_forms   — the posting's form questions, Claude's answers and the browser filler's link
   scrape_runs         — audit trail of each scraper execution
 
 All queries use parameterised statements (no f-strings in SQL).
@@ -25,7 +26,7 @@ from src.logger import get_logger
 log = get_logger(__name__)
 
 # Bump this when the schema changes.
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # Failed attempts at the current stage (scoring or generation) before a job is marked 'failed'
 MAX_ATTEMPTS = 3
@@ -208,6 +209,29 @@ _MIGRATIONS = {
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_app_events_app ON application_events(application_id)",
+    ],
+    14: [
+        # The posting's form, Claude's answers, and the link the browser filler uses
+        """
+        CREATE TABLE IF NOT EXISTS application_forms (
+            application_id   TEXT PRIMARY KEY REFERENCES applications(id),
+            ats              TEXT NOT NULL,
+            slug             TEXT NOT NULL,
+            posting_id       TEXT NOT NULL,
+            apply_url        TEXT NOT NULL,
+            fields_json      TEXT NOT NULL,
+            compensation     TEXT,
+            read_at          TEXT NOT NULL,
+            answers_json     TEXT,             -- Claude's answers; profile defaults are not stored
+            answered_at      TEXT,
+            reported_json    TEXT,             -- fields the filler found on the page but not in fields_json
+            token_hash       TEXT,             -- SHA-256 of the filler link's token
+            token_expires_at TEXT,
+            filled_at        TEXT,
+            submitted_at     TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_forms_token ON application_forms(token_hash)",
     ],
 }
 
@@ -910,7 +934,7 @@ def list_waiting_applications(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Applications neither sent nor dismissed, best score first, then newest."""
     # Interpolates module constants only
     sql = f"""
-        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at
+        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at, j.external_id
         FROM applications a JOIN jobs j ON j.id = a.job_id
         WHERE a.app_status IS NULL AND a.user_decision IS NULL
         ORDER BY j.score DESC, a.generated_at DESC
@@ -988,9 +1012,61 @@ def count_by_application_status(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def delete_application(conn: sqlite3.Connection, application_id: str) -> bool:
-    """Delete an application and its history. Returns False if it did not exist."""
+    """Delete an application, its history and its form. Returns False if it did not exist."""
     conn.execute("DELETE FROM application_events WHERE application_id = ?", (application_id,))
+    conn.execute("DELETE FROM application_forms WHERE application_id = ?", (application_id,))
     return conn.execute("DELETE FROM applications WHERE id = ?", (application_id,)).rowcount > 0
+
+
+# ── Application forms ─────────────────────────────────────────────────────
+
+
+def save_form(conn: sqlite3.Connection, application_id: str, *, ats: str, slug: str, posting_id: str,
+              apply_url: str, fields_json: str, compensation: str) -> None:
+    """Store (or refresh) the posting's form; answers, token and dates stay."""
+    conn.execute(
+        """
+        INSERT INTO application_forms (application_id, ats, slug, posting_id, apply_url, fields_json,
+                                       compensation, read_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(application_id) DO UPDATE SET
+            ats = excluded.ats, slug = excluded.slug, posting_id = excluded.posting_id,
+            apply_url = excluded.apply_url, fields_json = excluded.fields_json,
+            compensation = excluded.compensation, read_at = excluded.read_at
+        """,
+        (application_id, ats, slug, posting_id, apply_url, fields_json, compensation, _now()),
+    )
+
+
+def get_form(conn: sqlite3.Connection, application_id: str) -> Optional[sqlite3.Row]:
+    return conn.execute("SELECT * FROM application_forms WHERE application_id = ?", (application_id,)).fetchone()
+
+
+def save_form_answers(conn: sqlite3.Connection, application_id: str, answers_json: str) -> None:
+    conn.execute("UPDATE application_forms SET answers_json = ?, answered_at = ? WHERE application_id = ?",
+                 (answers_json, _now(), application_id))
+
+
+def set_fill_token(conn: sqlite3.Connection, application_id: str, token_hash: str, expires_at: str) -> None:
+    """A new filler link replaces the previous one."""
+    conn.execute("UPDATE application_forms SET token_hash = ?, token_expires_at = ? WHERE application_id = ?",
+                 (token_hash, expires_at, application_id))
+
+
+def get_form_by_token(conn: sqlite3.Connection, token_hash: str) -> Optional[sqlite3.Row]:
+    """The form whose filler link is token_hash and has not expired."""
+    return conn.execute(
+        "SELECT * FROM application_forms WHERE token_hash = ? AND token_expires_at > ?", (token_hash, _now()),
+    ).fetchone()
+
+
+def mark_form(conn: sqlite3.Connection, application_id: str, column: str, value: Optional[str] = None) -> None:
+    """Set filled_at, submitted_at (to now) or reported_json (to value)."""
+    if column not in ("filled_at", "submitted_at", "reported_json"):
+        raise ValueError(f"Unknown form column {column}")
+    # Interpolates one of three fixed column names only
+    sql = f"UPDATE application_forms SET {column} = ? WHERE application_id = ?"  # nosec B608
+    conn.execute(sql, (value if column == "reported_json" else _now(), application_id))
 
 
 # ── Scrape run helpers ────────────────────────────────────────────────────

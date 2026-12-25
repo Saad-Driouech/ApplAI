@@ -482,3 +482,114 @@ class UnregisteredFolder(BaseModel):
 class UnregisteredFoldersResponse(BaseModel):
     count: int
     folders: list[UnregisteredFolder]
+
+
+# ── Application forms ─────────────────────────────────────────────────────
+
+FormFieldType = Literal["text", "textarea", "email", "phone", "date", "number", "file", "select", "multiselect",
+                        "boolean", "location", "unsupported"]
+
+
+class FormField(BaseModel):
+    key: str = Field(description="Identifies the field in answers")
+    label: str
+    type: FormFieldType = Field(description="location and unsupported fields are left for the user")
+    required: bool
+    options: list[str] = Field(default_factory=list, description="For select and multiselect: the allowed values")
+    description: str = ""
+
+
+class FormAnswer(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+    value: str | list[str] = Field(description="Empty when the user should fill the field by hand")
+    policy: Literal["always", "if_required"] = Field(
+        "always", description="if_required fills an optional question only when the form requires it")
+    reasoning: str = Field("", max_length=4000, description="Why this answer; shown to the user")
+    sources: list[str] = Field(default_factory=list, max_length=20)
+    source: Literal["claude", "profile"] = "claude"
+
+    @field_validator("value")
+    @classmethod
+    def _limit(cls, v: str | list[str]) -> str | list[str]:
+        if (isinstance(v, str) and len(v) > 10_000) or (isinstance(v, list) and len(v) > 50):
+            raise ValueError("value is too long")
+        return v
+
+    @field_validator("sources")
+    @classmethod
+    def _short_sources(cls, v: list[str]) -> list[str]:
+        if any(len(s) > 500 for s in v):
+            raise ValueError("each source is at most 500 characters")
+        return v
+
+
+class FormContext(BaseModel):
+    application_id: str
+    job_id: str
+    company: str
+    title: str
+    city: Optional[str] = None
+    country: str
+    score: Optional[float] = None
+    score_reasoning: Optional[str] = None
+    description: str = Field(description="The job description, sanitized")
+    salary_info: str = Field("", description="Pay stated by the job board or the ATS, if any")
+    ats: Optional[str] = None
+    apply_url: Optional[str] = None
+    fields: list[FormField] = Field(default_factory=list)
+    defaults: list[FormAnswer] = Field(default_factory=list, description="Answers prefilled from the profile")
+    answers: list[FormAnswer] = Field(default_factory=list, description="Answers already recorded")
+    profile: str
+    rules: str
+    unavailable: Optional[str] = Field(None, description="Why there is no form to answer; then nothing else applies")
+
+
+class FormAnswersRequest(BaseModel):
+    answers: list[FormAnswer] = Field(max_length=200)
+    revise: bool = Field(False, description="Replace recorded answers; only when the user asked for it")
+
+
+class FormPlanEntry(BaseModel):
+    key: str
+    label: str
+    type: FormFieldType
+    required: bool
+    value: Optional[str | list[str]] = None
+    value_us: Optional[str] = Field(None, description="Dates as MM/DD/YYYY, for forms that take them that way")
+    prepared: Optional[str | list[str]] = Field(None, description="The answer kept back for an optional question")
+    reasoning: Optional[str] = None
+
+
+class FormAnswersResponse(BaseModel):
+    application_id: str
+    fill: list[FormPlanEntry] = Field(description="Fields the filler fills")
+    left_empty: list[FormPlanEntry] = Field(description="Optional sensitive questions, prepared but left empty")
+    missing: list[FormPlanEntry] = Field(description="Required fields without an answer: the user fills them")
+    by_hand: list[FormPlanEntry] = Field(description="Fields the filler can't set")
+
+
+class FillLinkResponse(BaseModel):
+    url: str = Field(description="The form, with a token for this application in the fragment")
+    expires_at: str
+
+
+class FillDocument(BaseModel):
+    url: str
+    filename: str
+
+
+class FillData(FormAnswersResponse):
+    ats: str
+    company: str
+    title: str
+    documents: dict[str, FillDocument]
+    field_keys: list[str] = Field(description="Every field ApplAI read, answered or not")
+
+
+class FillFieldsReport(BaseModel):
+    fields: list[dict[str, str]] = Field(max_length=200, description="Fields found on the page that ApplAI did not list")
+
+
+class FillSubmittedRequest(BaseModel):
+    url: str = Field("", max_length=2000)
+    confirmation: str = Field("", max_length=1000, description="The confirmation text the page showed")
