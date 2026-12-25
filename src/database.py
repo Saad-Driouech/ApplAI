@@ -27,7 +27,7 @@ from src.matching.language import german_requirement
 log = get_logger(__name__)
 
 # Bump this when the schema changes.
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # Failed attempts at the current stage (scoring or generation) before a job is marked 'failed'
 MAX_ATTEMPTS = 3
@@ -237,20 +237,25 @@ _MIGRATIONS = {
     15: [
         # German level the posting requires (C1, fluent...); such jobs need a higher score to be queued
         "ALTER TABLE jobs ADD COLUMN german_level TEXT",
-        lambda conn: _migrate_v15_german_level(conn),
+        lambda conn: _recompute_german_levels(conn),
+    ],
+    16: [
+        # German "or" English, and "fluent English and German at B2", no longer count as German requirements
+        lambda conn: _recompute_german_levels(conn),
     ],
 }
 
 
-def _migrate_v15_german_level(conn: sqlite3.Connection) -> None:
-    """Record the German level every stored posting requires."""
+def _recompute_german_levels(conn: sqlite3.Connection) -> None:
+    """Record the German level every stored posting requires, replacing earlier detections."""
     rows = conn.execute(
-        "SELECT id, title, description FROM jobs WHERE lower(title || ' ' || coalesce(description, '')) "
+        "SELECT id, title, description, german_level FROM jobs WHERE lower(title || ' ' || coalesce(description, '')) "
         "LIKE '%german%' OR lower(title || ' ' || coalesce(description, '')) LIKE '%deutsch%'"
     ).fetchall()
-    updates = [(level, r["id"]) for r in rows if (level := _german_level(r["title"], r["description"]))]
+    updates = [(level, r["id"]) for r in rows
+               if (level := _german_level(r["title"], r["description"])) != r["german_level"]]
     conn.executemany("UPDATE jobs SET german_level = ? WHERE id = ?", updates)
-    log.info("Recorded the required German level of %d jobs", len(updates))
+    log.info("Updated the required German level of %d jobs", len(updates))
 
 
 def _german_level(title: Optional[str], description: Optional[str]) -> Optional[str]:

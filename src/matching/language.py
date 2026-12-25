@@ -31,7 +31,13 @@ _OPTIONAL = re.compile(
     r"(?<![a-zäöüß])(?:plus|bonus|advantage\w*|nice[\s-]to[\s-]have|preferred|preferably|ideally|idealerweise"
     r"|desirable|beneficial|asset|optional|helpful|von\s+vorteil|vorteilhaft|wünschenswert|gerne\s+gesehen"
     r"|not\s+(?:required|mandatory|necessary|a\s+must)|nicht\s+(?:zwingend|erforderlich|notwendig|vorausgesetzt)"
-    r"|keine\s+voraussetzung|or\s+english|english\s+or|oder\s+englisch|englisch\s+oder)(?![a-zäöüß])",
+    r"|keine\s+voraussetzung|or\s+english[a-z]*|english\s+or|oder\s+englisch[a-zäöüß]*|englisch[a-zäöüß]*\s+oder)"
+    r"(?![a-zäöüß])",
+    re.IGNORECASE,
+)
+# A lower level right after German: in "Fluent English and German at B2 level" the fluency belongs to English
+_LOWER_LEVEL_AFTER = re.compile(
+    r"[\s:(),-]*(?:(?:at|auf|on|a|an|the|of|level|niveau|mindestens|minimum|min\.?)\s+){0,3}[ab][12](?![0-9])",
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"[.!?;•\n]")
@@ -58,10 +64,12 @@ def _label(level: str) -> str:
 def german_requirement(text: Optional[str]) -> Optional[str]:
     """The highest German level *text* requires ('C2', 'native', 'C1', 'business fluent', 'fluent', 'very good'), or None."""
     text = text or ""
+    level_first, german_first = _REQUIREMENTS
+    matches = [*((m, True) for m in level_first.finditer(text)), *((m, False) for m in german_first.finditer(text))]
     levels = {
         _label(m.group("level"))
-        for pattern in _REQUIREMENTS
-        for m in pattern.finditer(text)
+        for m, is_level_first in matches
         if not _is_optional(text, m.start(), m.end())
+        and not (is_level_first and _LOWER_LEVEL_AFTER.match(text, m.end()))
     }
     return max(levels, key=_RANK.index) if levels else None

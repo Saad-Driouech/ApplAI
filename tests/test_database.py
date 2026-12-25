@@ -349,6 +349,7 @@ class TestGermanLevel:
             job.update(title=f"Role {ext}", description=description)
             upsert_job(conn, job)
         conn.execute("UPDATE jobs SET german_level = NULL")
+        conn.execute("UPDATE jobs SET german_level = 'fluent' WHERE external_id = 'plus'")  # an earlier wrong detection
         conn.execute("DELETE FROM schema_meta WHERE version >= 15")
         conn.commit()
         conn = init_db(path)
