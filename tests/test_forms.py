@@ -1,4 +1,4 @@
-"""Tests for src/forms: reading Greenhouse and Ashby forms, checking answers and the fill plan."""
+"""Tests for src/forms: reading Greenhouse, Ashby, Lever and Personio forms, checking answers and the fill plan."""
 import json
 from pathlib import Path
 
@@ -8,17 +8,25 @@ import pytest
 import src.database as db
 from src.forms import answers as fa
 from src.forms import service
-from src.forms.reader import FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, read_form
+from src.forms.reader import (FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, parse_lever,
+                              parse_personio, read_form)
 from tests.test_api_jobs import _insert, cfg  # noqa: F401  (cfg is a fixture)
 from tests.test_sent_and_dismissed import waiting_application
 
 FIXTURES = Path(__file__).parent / "fixtures" / "forms"
 SUMUP = Posting("greenhouse", "sumup", "8712443002")
 TACTO = Posting("ashby", "tacto", "6b175aec-f934-4e19-9c0a-3bbc6c3b4825")
+PIGMENT = Posting("lever", "pigment", "89f7a9d0-a339-4cb0-97a9-875694d1e762")
+NETLIGHT = Posting("lever", "netlight", "db1dae89-5298-47f4-9021-55af495ed747")
+PERSONIO = Posting("personio", "personio", "2919688")
 
 
 def _fixture(name):
     return json.loads((FIXTURES / name).read_text())
+
+
+def _page(name):
+    return (FIXTURES / name).read_text()
 
 
 def _by_key(form):
@@ -32,12 +40,22 @@ class TestLocate:
         ("mcp", "x", "https://job-boards.greenhouse.io/sumup/jobs/8712443002?gh_src=li", SUMUP),
         ("mcp", "x", "https://boards.greenhouse.io/embed/job_app?for=sumup&token=8712443002", SUMUP),
         ("mcp", "x", "https://jobs.ashbyhq.com/tacto/6B175AEC-F934-4E19-9C0A-3BBC6C3B4825/application", TACTO),
+        ("ats", f"lever:pigment:{PIGMENT.posting_id}", f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}", PIGMENT),
+        ("mcp", "x", f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}/apply?lever-source=LinkedIn", PIGMENT),
+        ("ats", "personio:personio:2919688", "https://personio.jobs.personio.de/job/2919688", PERSONIO),
+        ("mcp", "x", "https://personio.jobs.personio.com/job/2919688?language=de&display=en", PERSONIO),
     ])
     def test_found(self, source, external_id, url, expected):
         assert locate(source, external_id, url) == expected
 
+    def test_lever_eu_boards_keep_their_host(self):
+        url = f"https://jobs.eu.lever.co/acme/{PIGMENT.posting_id}"
+        for posting in (locate("ats", f"lever:acme:{PIGMENT.posting_id}", url), locate("mcp", "x", url)):
+            assert posting.eu and posting.apply_url == f"{url}/apply"
+
     @pytest.mark.parametrize("source,external_id,url", [
-        ("ats", "lever:pigment:6176cdc8-2a30-4e72-a4db-7a7932a6f570", "https://jobs.lever.co/pigment/x"),
+        ("ats", "lever:pigment:not-a-uuid", "https://jobs.lever.co/pigment/x"),
+        ("ats", "personio:a.b:2919688", ""),
         ("ats", "greenhouse:sumup:not-a-number", ""),
         ("ats", "greenhouse:../etc:1", ""),
         ("mcp", "x", "https://job-boards.eu.greenhouse.io/acme/jobs/123"),
@@ -50,6 +68,8 @@ class TestLocate:
     def test_apply_urls_are_the_hosted_forms(self):
         assert SUMUP.apply_url == "https://job-boards.greenhouse.io/embed/job_app?for=sumup&token=8712443002"
         assert TACTO.apply_url == f"https://jobs.ashbyhq.com/tacto/{TACTO.posting_id}/application"
+        assert PIGMENT.apply_url == f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}/apply"
+        assert PERSONIO.apply_url == "https://personio.jobs.personio.de/job/2919688/apply?language=en"
 
 
 class TestParse:
@@ -81,6 +101,51 @@ class TestParse:
         with pytest.raises(FormError):
             parse_ashby(TACTO, {"data": {"jobPosting": None}})
 
+    def test_lever(self):
+        fields = _by_key(parse_lever(PIGMENT, _page("lever_pigment.html")))
+        assert (fields["resume"].type, fields["resume"].required) == ("file", True)
+        assert (fields["name"].label, fields["name"].type, fields["name"].required) == ("Full name", "text", True)
+        assert (fields["email"].type, fields["phone"].type, fields["location"].type) == ("email", "phone", "location")
+        assert fields["urls[LinkedIn]"].required and not fields["org"].required
+        assert fields["opportunityLocationId"].options == ["London", "Paris"]
+        assert fields["pronouns"].type == "multiselect" and "Custom" not in fields["pronouns"].options
+        work = fields["cards[b224d7ad-7c1c-45c8-a1ee-32481f263157][field0]"]  # radio buttons
+        assert (work.type, work.options) == ("select", ["Yes", "No"])
+        assert fields["cards[08bd23fd-c814-45b8-85d8-d0125ba72cfe][field2]"].type == "textarea"
+        consent = fields["consent[marketing]"]
+        assert consent.type == "boolean" and "future job opportunities" in consent.label
+        assert not any(k.startswith(("eeo[", "h-captcha", "accountId")) for k in fields)
+
+    def test_lever_card_dropdowns_and_files(self):
+        fields = _by_key(parse_lever(NETLIGHT, _page("lever_netlight.html")))
+        cv = fields["cards[6528dff1-b5b0-4192-9e1a-b01059b96094][field0]"]
+        assert (cv.type, cv.label, cv.required) == ("file", "Your CV", False)
+        degree = fields["cards[edf53265-ef66-4df6-856f-9f9eff004afe][field0]"]
+        assert degree.type == "select" and degree.required and degree.options[0] == "High School"
+
+    def test_lever_closed_posting(self):
+        with pytest.raises(FormError, match="closed"):
+            parse_lever(PIGMENT, "<html><body>Not found</body></html>")
+
+    def test_personio(self):
+        form = parse_personio(PERSONIO, _page("personio_personio.html"))
+        fields = _by_key(form)
+        assert [f.key for f in form.fields][:3] == ["first_name", "last_name", "email"]
+        assert (fields["email"].type, fields["application.phone"].type) == ("email", "phone")
+        german = fields["language_skills_german"]
+        assert german.type == "select" and german.options[0] == "A1 (Beginner)" and german.required
+        assert fields["preferred_work_location"].type == "multiselect"
+        assert fields["do_you_currently_have_the_legal_right_to_work_in_the_country_where_this_job_is_located"]\
+            .options == ["Yes", "No"]
+        salary, notice = fields["application.expected_salary"], fields["application.notice_period"]
+        assert (salary.type, notice.type) == ("number", "number")
+        assert "EUR per year" in salary.description and "months" in notice.description
+        assert (fields["documents.cv"].type, fields["documents.cv"].label) == ("file", "CV")
+
+    def test_personio_closed_posting(self):
+        with pytest.raises(FormError, match="closed"):
+            parse_personio(PERSONIO, "<html><script>self.__next_f.push([1,\"0:{}\"])</script></html>")
+
 
 class TestReadForm:
     def _client(self, handler):
@@ -101,6 +166,21 @@ class TestReadForm:
         assert seen == {"organizationHostedJobsPageName": "tacto", "jobPostingId": TACTO.posting_id}
         assert len(form.fields) == 12
 
+    @pytest.mark.parametrize("posting,page", [(PIGMENT, "lever_pigment.html"), (PERSONIO, "personio_personio.html")])
+    def test_lever_and_personio_read_the_hosted_form(self, posting, page):
+        seen = []
+
+        def handler(req):
+            seen.append(str(req.url))
+            return httpx.Response(200, text=_page(page))
+
+        assert read_form(posting, self._client(handler)).fields
+        assert seen == [posting.apply_url]
+
+    def test_lever_closed(self):
+        with pytest.raises(FormError, match="closed or no longer on Lever"):
+            read_form(PIGMENT, self._client(lambda req: httpx.Response(404)))
+
     def test_network_error(self):
         def handler(req):
             raise httpx.ConnectError("down")
@@ -119,6 +199,15 @@ class TestAnswers:
         got = {k: a.value for k, a in fa.profile_defaults(fields, "Jane Doe", "j@x.de", "+49 1").items()}
         assert got == {"first_name": "Jane", "last_name": "Doe", "email": "j@x.de", "phone": "+49 1",
                        "resume": "cv", "cover_letter": "cover_letter"}
+
+    def test_profile_defaults_on_lever_and_personio(self):
+        lever = parse_lever(PIGMENT, _page("lever_pigment.html")).fields
+        got = {k: a.value for k, a in fa.profile_defaults(lever, "Jane Doe", "j@x.de", "+49 1").items()}
+        assert got == {"name": "Jane Doe", "email": "j@x.de", "phone": "+49 1", "resume": "cv"}
+        personio = parse_personio(PERSONIO, _page("personio_personio.html")).fields
+        got = {k: a.value for k, a in fa.profile_defaults(personio, "Jane Doe", "j@x.de", "+49 1").items()}
+        assert got == {"first_name": "Jane", "last_name": "Doe", "email": "j@x.de", "application.phone": "+49 1",
+                       "documents.cv": "cv"}
 
     @pytest.mark.parametrize("field,value,expected", [
         (_field(type="select", options=["Yes, I’m willing to relocate", "No"]), "yes, i’m  willing to relocate",
@@ -161,7 +250,8 @@ class TestAnswers:
         assert answer.policy == "if_required"
 
     @pytest.mark.parametrize("label", ["Are you available to work from our office?", "How did you hear about us?",
-                                       "Please review our Privacy Notice"])
+                                       "Please review our Privacy Notice",
+                                       "Name Pronunciation | How do you pronounce your name?"])
     def test_ordinary_questions_keep_their_policy(self, label):
         assert fa.validate([_field(label=label)], [{"key": "k", "value": "x"}])[0].policy == "always"
 
@@ -208,7 +298,7 @@ class TestService:
 
     def test_unsupported_posting(self, cfg):  # noqa: F811
         app_id = waiting_application(cfg, "j2")
-        with pytest.raises(service.FormUnavailable, match="Greenhouse and Ashby"):
+        with pytest.raises(service.FormUnavailable, match="Greenhouse, Ashby, Lever and Personio"):
             service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
 
     def test_answers_are_replaced_only_with_revise(self, cfg, monkeypatch):  # noqa: F811

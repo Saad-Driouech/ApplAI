@@ -18,7 +18,8 @@ from src.forms import answers as form_answers
 from src.forms.reader import Form, FormError, FormField, Posting, locate, read_form
 
 TOKEN_HOURS = 2
-UNSUPPORTED = "ApplAI fills Greenhouse and Ashby forms only; this posting is on another site, so apply by hand"
+UNSUPPORTED = ("ApplAI fills Greenhouse, Ashby, Lever and Personio forms only; this posting is on another site, "
+               "so apply by hand")
 
 
 class FormUnavailable(Exception):

@@ -1,11 +1,15 @@
 // ==UserScript==
 // @name         ApplAI form filler
 // @namespace    applai
-// @version      1.0.0
-// @description  Fills Ashby and Greenhouse application forms with the answers ApplAI prepared. You check and submit.
+// @version      1.1.0
+// @description  Fills Ashby, Greenhouse, Lever and Personio application forms with the answers ApplAI prepared. You check and submit.
 // @match        https://jobs.ashbyhq.com/*
 // @match        https://job-boards.greenhouse.io/*
 // @match        https://boards.greenhouse.io/*
+// @match        https://jobs.lever.co/*
+// @match        https://jobs.eu.lever.co/*
+// @match        https://*.jobs.personio.de/*
+// @match        https://*.jobs.personio.com/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
 // @connect      __APPLAI_HOST__
@@ -103,6 +107,34 @@
     await sleep(400);
     return true;
   }
+  function setSelectValue(el, value) {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  // A native <select>: pick the option that shows this text
+  function setSelect(el, text) {
+    const option = [...el.options].find((o) => o.value && clean(o.textContent) === text);
+    if (!option) return "option not offered on the page";
+    setSelectValue(el, option.value);
+    return clean(el.selectedOptions[0]?.textContent) === text || "selection not kept";
+  }
+  // What a checkbox or radio button shows next to it
+  const choiceText = (input) => clean(input.closest("label")?.textContent) || input.value;
+  function check(input, on) {
+    if (input.checked !== on) input.click();
+    return input.checked === on || "not ticked";
+  }
+  async function tickAll(boxes, values) {
+    for (const value of values) {
+      const box = boxes.find((b) => choiceText(b) === value);
+      if (!box) return `option "${value}" not found`;
+      const ticked = check(box, true);
+      if (ticked !== true) return ticked;
+    }
+    return true;
+  }
+  const bodyText = () => (document.body ? document.body.innerText : "");
   const textLike = (t) => ["text", "email", "phone", "number"].includes(t);
   const sameValue = (e, v) => (e.type === "phone" ? digits(v) === digits(e.value) : clean(v) === clean(e.value));
 
@@ -131,8 +163,11 @@
   }
 
   // ── Adapters: find and set one field ──
+  // confirmed(): the page shows that the application was sent
   const ashby = {
     ready: () => document.querySelector("[data-field-path]"),
+    // Ashby replaces the form with a message
+    confirmed: () => !document.querySelector("[data-field-path]") && SUCCESS.test(bodyText()),
     box: (key) => document.querySelector(`[data-field-path="${CSS.escape(key)}"]`) ||
       document.querySelector(`[name="${CSS.escape(key)}"], [name$="_${CSS.escape(key)}"]`)?.closest("fieldset, [data-field-path]"),
     pageKeys: () => [...document.querySelectorAll("[data-field-path]")].map((n) => n.getAttribute("data-field-path")),
@@ -177,6 +212,8 @@
 
   const greenhouse = {
     ready: () => document.getElementById("first_name") || document.querySelector("form input"),
+    // Greenhouse moves to a confirmation page
+    confirmed: () => /\/confirmation/.test(location.pathname),
     pageKeys: () => [...new Set([...document.querySelectorAll("input[id^=question_], textarea[id^=question_]")]
       .map((n) => n.id.replace(/\[\].*$/, "")))],
     async fill(e, file) {
@@ -209,9 +246,87 @@
     },
   };
 
+  // Lever: a plain HTML form that the browser posts itself, so a file counts once its input holds it.
+  // Lever reads the resume and fills contact fields from it, but only those nobody changed.
+  const lever = {
+    form: () => document.getElementById("application-form"),
+    ready() { return this.form(); },
+    // Lever's confirmation page is /thanks; its message is the fallback
+    confirmed: () => /\/thanks\/?$/.test(location.pathname) ||
+      (!document.getElementById("application-form") && SUCCESS.test(bodyText())),
+    pageKeys() {
+      return [...new Set([...this.form().querySelectorAll("input[name], select[name], textarea[name]")]
+        .filter((n) => n.type !== "hidden" && !/^(eeo\[|surveysResponses|h-captcha|g-recaptcha)/.test(n.name))
+        .map((n) => n.name))];
+    },
+    async fill(e, file) {
+      const els = [...this.form().querySelectorAll(`[name="${CSS.escape(e.key)}"]`)].filter((n) => n.type !== "hidden");
+      const el = els[0];
+      if (!el) return "not found on the page";
+      if (e.type === "file") {
+        attach(el, file);
+        return el.files[0]?.name === file.name || "file not kept";
+      }
+      if (e.type === "select") {
+        if (el.tagName === "SELECT") return setSelect(el, e.value);
+        const radio = els.find((n) => n.type === "radio" && choiceText(n) === e.value);
+        return radio ? check(radio, true) : `option "${e.value}" not found`;
+      }
+      if (e.type === "multiselect") return tickAll(els.filter((n) => n.type === "checkbox"), e.value);
+      if (e.type === "boolean") return check(el, e.value === "Yes");
+      setValue(el, e.value);
+      await sleep(150);
+      return sameValue(e, el.value) || `the page shows "${el.value}"`;
+    },
+  };
+
+  // Personio: a React form; each field's control has the id field-{name}, documents are documents.{category}
+  const personio = {
+    form: () => document.querySelector("form [id^=field-]")?.closest("form"),
+    ready() { return this.form(); },
+    // The company's thank-you message replaces the form, on the same page
+    confirmed() {
+      const message = document.querySelector(".application-content");
+      return !this.form() && !!message && !!clean(message.textContent);
+    },
+    pageKeys() {
+      const form = this.form();
+      return form ? [...new Set([...form.querySelectorAll("input, select, textarea")].map((n) =>
+        (n.type === "checkbox" || n.type === "file" ? n.name : n.id.startsWith("field-") ? n.id.slice(6) : "")))]
+        .filter(Boolean) : [];
+    },
+    async fill(e, file) {
+      if (e.type === "file") {
+        const input = document.querySelector(`input[type=file][name="${CSS.escape(e.key)}"]`);
+        if (!input) return "not found on the page";
+        attach(input, file);
+        return (await waitFor(() => this.form()?.textContent.includes(file.name), 20000)) ? true : "upload not shown";
+      }
+      if (e.type === "multiselect") {
+        const boxes = [...document.querySelectorAll(`input[type=checkbox][name="${CSS.escape(e.key)}"]`)];
+        return boxes.length ? tickAll(boxes, e.value) : "not found on the page";
+      }
+      const el = document.getElementById(`field-${e.key}`);
+      if (!el) return "not found on the page";
+      if (e.type === "select") return setSelect(el, e.value);
+      setValue(el, e.value);
+      // Salary and notice period: the amount box sits next to unit dropdowns; the answer is EUR per year, months
+      for (const unit of el.closest("[role=group]")?.querySelectorAll("select") || []) {
+        const wanted = ["EUR", "YEARLY", "months"].find((v) => [...unit.options].some((o) => o.value === v));
+        if (wanted && unit.value !== wanted) setSelectValue(unit, wanted);
+      }
+      await sleep(200);
+      return sameValue(e, el.value) || `the page shows "${el.value}"`;
+    },
+  };
+
+  const adapter = location.host === "jobs.ashbyhq.com" ? ashby
+    : /^jobs(\.eu)?\.lever\.co$/.test(location.host) ? lever
+    : /\.jobs\.personio\.(de|com)$/.test(location.host) ? personio
+    : greenhouse;
+
   // ── Filling ──
   async function fill() {
-    const adapter = location.host === "jobs.ashbyhq.com" ? ashby : greenhouse;
     let data;
     try {
       data = JSON.parse((await gm("GET", `/fill/${saved.token}`)).responseText);
@@ -221,7 +336,7 @@
       return;
     }
     panel(`ApplAI · ${data.title} at ${data.company}`);
-    if (!(await waitFor(adapter.ready))) { line("The form did not appear on this page.", "err"); return; }
+    if (!(await waitFor(() => adapter.ready()))) { line("The form did not appear on this page.", "err"); return; }
     await sleep(800);
 
     const files = {};
@@ -268,7 +383,7 @@
   // ── After the user submits: report the confirmation once ──
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest("button, input[type=submit]");
-    if (button && /submit/i.test(`${button.textContent || ""} ${button.value || ""}`)) {
+    if (button && /submit|send application/i.test(`${button.textContent || ""} ${button.value || ""}`)) {
       sessionStorage.setItem(STORE + ":submit-clicked", String(Date.now()));
       watchConfirmation();
     }
@@ -278,14 +393,13 @@
   async function watchConfirmation() {
     if (watching || sessionStorage.getItem(STORE + ":reported") === saved.token) return;
     watching = true;
-    // Greenhouse moves to a confirmation page; Ashby replaces the form with a message
-    const confirmed = await waitFor(() => location.host === "jobs.ashbyhq.com"
-      ? !document.querySelector("[data-field-path]") && SUCCESS.test(document.body ? document.body.innerText : "")
-      : /\/confirmation/.test(location.pathname), 3 * 60 * 1000);
+    const confirmed = await waitFor(() => adapter.confirmed(), 3 * 60 * 1000);
     watching = false;
     if (!confirmed) return;
     sessionStorage.setItem(STORE + ":reported", saved.token);
-    const text = clean((document.body.innerText.match(SUCCESS) || [""])[0]);
+    // Personio shows the company's own message, in its language
+    const text = clean((bodyText().match(SUCCESS) || [""])[0]) ||
+      clean(document.querySelector(".application-content")?.textContent).slice(0, 200);
     try {
       const r = JSON.parse((await gm("POST", `/fill/${saved.token}/submitted`, { body: { url: location.href, confirmation: text } })).responseText);
       if (!shadow) panel("ApplAI");
@@ -296,7 +410,9 @@
     }
   }
 
-  const start = () => (onFormPage ? fill() : Promise.resolve()).then(() => { if (awaitingConfirmation) watchConfirmation(); });
+  // A confirmation served at the form's own address is not filled again
+  const start = () => (onFormPage && !(awaitingConfirmation && adapter.confirmed()) ? fill() : Promise.resolve())
+    .then(() => { if (awaitingConfirmation) watchConfirmation(); });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
   else start();
 })();

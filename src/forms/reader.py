@@ -1,32 +1,38 @@
 """
-Read a job's application form from its ATS's public API, so Claude can answer it before the user opens it.
+Read a job's application form from its ATS's public pages, so Claude can answer it before the user opens it.
 
-Only reads: Greenhouse's job board API and the GraphQL query Ashby's own job page sends. Nothing is
-filled or sent from here; the user's browser fills the form and the user submits it.
+Only reads: Greenhouse's job board API, the GraphQL query Ashby's own job page sends, and the hosted
+application pages of Lever and Personio. Nothing is filled or sent from here; the user's browser fills
+the form and the user submits it.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from src.scrapers.ats import valid_slug
 
-SUPPORTED_ATS = ("greenhouse", "ashby")
+SUPPORTED_ATS = ("greenhouse", "ashby", "lever", "personio")
 FIELD_TYPES = ("text", "textarea", "email", "phone", "date", "number", "file", "select", "multiselect",
                "boolean", "location", "unsupported")
 
 _USER_AGENT = "Mozilla/5.0 (compatible; ApplAI/1.1)"
-_POSTING_ID = {"greenhouse": re.compile(r"^\d{1,20}$"),
-               "ashby": re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")}
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_POSTING_ID = {"greenhouse": re.compile(r"^\d{1,20}$"), "ashby": _UUID, "lever": _UUID,
+               "personio": re.compile(r"^\d{1,20}$")}
 _URL_PATTERNS = (
     ("greenhouse", re.compile(r"^https://(?:job-boards|boards)\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/(\d+)")),
     ("ashby", re.compile(r"^https://jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
+    ("lever", re.compile(r"^https://jobs(?:\.eu)?\.lever\.co/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
+    ("personio", re.compile(r"^https://([A-Za-z0-9-]+)\.jobs\.personio\.(?:de|com)/job/(\d+)")),
 )
+_LEVER_EU_HOST = "jobs.eu.lever.co"
 
 _ASHBY_QUERY = """
 query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
@@ -50,6 +56,13 @@ _ASHBY_TYPES = {"String": "text", "Email": "email", "Phone": "phone", "LongText"
                 "Number": "number", "Location": "location"}
 _GREENHOUSE_TYPES = {"input_text": "text", "textarea": "textarea", "input_file": "file",
                      "multi_value_single_select": "select", "multi_value_multi_select": "multiselect"}
+# Personio's money and duration fields are an amount box plus unit dropdowns; the filler picks EUR per year
+# and months, so the answer is only the number
+_PERSONIO_TYPES = {"text": "text", "option": "select", "multiselect": "multiselect", "date": "date",
+                   "money": "number", "duration": "number"}
+_PERSONIO_HINTS = {"text": "At most 255 characters.", "money": "Gross EUR per year, digits only.",
+                   "duration": "In months, a whole number."}
+_NEXT_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
 
 
 class FormError(Exception):
@@ -61,12 +74,19 @@ class Posting:
     ats: str
     slug: str
     posting_id: str
+    eu: bool = False  # Lever boards on its EU instance
 
     @property
     def apply_url(self) -> str:
         """The hosted form itself: company career pages around Greenhouse forms redirect or block."""
         if self.ats == "greenhouse":
             return f"https://job-boards.greenhouse.io/embed/job_app?for={self.slug}&token={self.posting_id}"
+        if self.ats == "lever":
+            host = _LEVER_EU_HOST if self.eu else "jobs.lever.co"
+            return f"https://{host}/{self.slug}/{self.posting_id}/apply"
+        if self.ats == "personio":
+            # In English, so the page shows the labels and options the form was read with
+            return f"https://{self.slug}.jobs.personio.de/job/{self.posting_id}/apply?language=en"
         return f"https://jobs.ashbyhq.com/{self.slug}/{self.posting_id}/application"
 
 
@@ -87,22 +107,23 @@ class Form:
     compensation: str = ""
 
 
-def _valid(ats: str, slug: str, posting_id: str) -> Optional[Posting]:
+def _valid(ats: str, slug: str, posting_id: str, eu: bool = False) -> Optional[Posting]:
     if ats in SUPPORTED_ATS and valid_slug(ats, slug) and _POSTING_ID[ats].match(posting_id):
-        return Posting(ats, slug, posting_id)
+        return Posting(ats, slug, posting_id, eu=eu and ats == "lever")
     return None
 
 
 def locate(source: str, external_id: str, source_url: str) -> Optional[Posting]:
     """The posting on a supported ATS: from a watchlist job's 'ats:slug:id', else from a hosted-form link."""
+    url = source_url or ""
+    eu = urlsplit(url).netloc == _LEVER_EU_HOST
     if source == "ats":
         parts = (external_id or "").split(":", 2)
-        if len(parts) == 3 and (posting := _valid(*parts)):
+        if len(parts) == 3 and (posting := _valid(*parts, eu=eu)):
             return posting
-    url = source_url or ""
     for ats, pattern in _URL_PATTERNS:
         if match := pattern.match(url):
-            return _valid(ats, match.group(1), match.group(2).lower())
+            return _valid(ats, match.group(1), match.group(2).lower(), eu=eu)
     parts = urlsplit(url)
     if parts.netloc in ("job-boards.greenhouse.io", "boards.greenhouse.io") and parts.path.endswith("/job_app"):
         query = parse_qs(parts.query)
@@ -156,6 +177,130 @@ def _ashby_fields(posting: dict[str, Any]) -> list[FormField]:
     return fields
 
 
+def _lever_templates(form: Tag) -> dict[str, list[dict[str, Any]]]:
+    """Each custom card's field specs by card id; the card's inputs are named cards[id][field{index}]."""
+    templates = {}
+    for node in form.select('input[name$="[baseTemplate]"]'):
+        match = re.fullmatch(r"cards\[([0-9a-f-]{36})\]\[baseTemplate\]", node.get("name", ""))
+        try:
+            spec = json.loads(node.get("value") or "{}")
+        except ValueError:
+            continue
+        if match and isinstance(spec, dict):
+            templates[match.group(1)] = spec.get("fields") or []
+    return templates
+
+
+def _lever_description(templates: dict[str, list[dict[str, Any]]], key: str) -> str:
+    match = re.fullmatch(r"cards\[([0-9a-f-]{36})\]\[field(\d+)\]", key)
+    specs = templates.get(match.group(1), []) if match else []
+    if match and int(match.group(2)) < len(specs):
+        return _text(specs[int(match.group(2))].get("description"))
+    return ""
+
+
+def _lever_kind(el: Tag, key: str, inputs: list[Tag]) -> str:
+    if el.name in ("select", "textarea"):
+        return "textarea" if el.name == "textarea" else "select"
+    kind = el.get("type") or "text"
+    if kind == "checkbox":
+        return "boolean" if key.startswith("consent[") and len(inputs) == 1 else "multiselect"
+    if key in ("phone", "location"):
+        return key
+    return {"radio": "select", "file": "file", "email": "email", "text": "text"}.get(kind, "unsupported")
+
+
+def _answer_text(el: Tag) -> str:
+    """What a checkbox or radio button shows next to it."""
+    label = el.find_parent("label")
+    shown = (label.select_one(".application-answer-alternative") or label) if label else None
+    return _label(shown.get_text(" ") if shown else "") or _label(el.get("value"))
+
+
+def _lever_fields(form: Tag) -> list[FormField]:
+    # The voluntary EEO survey is left to the user, as on Greenhouse
+    templates = _lever_templates(form)
+    fields, seen = [], set()
+    for li in form.select("li.application-question"):
+        if li.find_parent(class_="eeo-section"):
+            continue
+        el = next((n for n in li.find_all(["input", "select", "textarea"])
+                   if n.get("name") and n.get("type") != "hidden"), None)
+        if el is None or el["name"] in seen or el["name"].startswith(("eeo[", "surveysResponses")):
+            continue
+        key = el["name"]
+        seen.add(key)
+        inputs = [n for n in li.find_all("input", attrs={"name": key}) if n.get("type") in ("checkbox", "radio")]
+        kind = _lever_kind(el, key, inputs)
+        required = bool(li.select_one(".required, .required-field")) or el.has_attr("required")
+        label_node = li.select_one(".application-label")
+        if label_node:
+            for mark in label_node.select(".required"):
+                mark.extract()
+        label = _label(label_node.get_text(" ") if label_node else "") or (_answer_text(inputs[0]) if inputs else key)
+        if el.name == "select":
+            options = [_label(o.get_text(" ")) for o in el.find_all("option") if o.get("value")]
+        elif kind in ("select", "multiselect"):
+            options = [_answer_text(n) for n in inputs]
+        else:
+            options = []
+        fields.append(FormField(key=key, label=label, type=kind, required=required, options=options,
+                                description=_lever_description(templates, key)))
+    for box in form.select("textarea[name=comments]"):
+        section = box.find_parent(class_="section")
+        heading = section.find("h4") if section else None
+        label = _label(heading.get_text(" ")) if heading else "Additional information"
+        fields.append(FormField(key="comments", label=label, type="textarea", required=box.has_attr("required"),
+                                description=_label(box.get("placeholder"))))
+    return fields
+
+
+def parse_lever(posting: Posting, page: str) -> Form:
+    form = BeautifulSoup(page, "html.parser").find("form", id="application-form")
+    if form is None:
+        raise FormError("The posting is closed or no longer on Lever")
+    return Form(posting, _lever_fields(form))
+
+
+def _personio_form(page: str) -> Optional[dict[str, Any]]:
+    """The form spec in the data the Next.js page streams to the browser."""
+    payload = "".join(json.loads(m.group(1)) for m in _NEXT_CHUNK.finditer(page))
+    start = payload.find('"form":{"fields":')
+    if start < 0:
+        return None
+    try:
+        form, _ = json.JSONDecoder().raw_decode(payload, start + len('"form":'))
+    except ValueError:
+        return None
+    return form if isinstance(form, dict) else None
+
+
+def parse_personio(posting: Posting, page: str) -> Form:
+    form = _personio_form(page)
+    if form is None:
+        raise FormError("The posting is closed or no longer on Personio")
+    fields = []
+    for spec in sorted(form.get("fields") or [], key=lambda s: s.get("sortOrder") or 0):
+        key, kind = spec.get("name") or "", spec.get("type")
+        if not key:
+            continue
+        mapped = _PERSONIO_TYPES.get(kind, "unsupported")
+        if key == "email":
+            mapped = "email"
+        elif key in ("phone", "application.phone"):
+            mapped = "phone"
+        options = spec.get("options")
+        fields.append(FormField(key=key, label=_label(spec.get("label")), type=mapped,
+                                required=bool(spec.get("required")),
+                                options=[_label(v) for v in options.values()] if isinstance(options, dict) else [],
+                                description=_PERSONIO_HINTS.get(kind, "") if mapped not in ("email", "phone") else ""))
+    for doc in sorted(form.get("documentCategories") or [], key=lambda d: d.get("sortOrder") or 0):
+        if doc.get("name"):
+            fields.append(FormField(key=f"documents.{doc['name']}", label=_label(doc.get("label")), type="file",
+                                    required=bool(doc.get("required"))))
+    return Form(posting, fields)
+
+
 def parse_greenhouse(posting: Posting, data: dict[str, Any]) -> Form:
     return Form(posting, _greenhouse_fields(data))
 
@@ -181,6 +326,13 @@ def read_form(posting: Posting, client: Optional[httpx.Client] = None) -> Form:
                 raise FormError("The posting is closed or no longer on Greenhouse")
             resp.raise_for_status()
             return parse_greenhouse(posting, resp.json())
+        if posting.ats in ("lever", "personio"):
+            resp = client.get(posting.apply_url, headers={"Accept": "text/html"})
+            if resp.status_code == 404:
+                raise FormError(f"The posting is closed or no longer on {posting.ats.capitalize()}")
+            resp.raise_for_status()
+            parse = parse_lever if posting.ats == "lever" else parse_personio
+            return parse(posting, resp.text)
         resp = client.post("https://jobs.ashbyhq.com/api/non-user-graphql", params={"op": "ApiJobPosting"},
                            json={"operationName": "ApiJobPosting", "query": _ASHBY_QUERY,
                                  "variables": {"organizationHostedJobsPageName": posting.slug,

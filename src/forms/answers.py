@@ -22,7 +22,7 @@ _SENSITIVE = re.compile(
     r"|notice period|kündigungsfrist|kuendigungsfrist"
     r"|availability|available from|available to start|start(ing)? date|when can you start|earliest (possible )?start"
     r"|eintrittsdatum|eintrittstermin|frühest|verfügbar ab"
-    r"|gender|geschlecht|pronoun|ethnic|\brace\b|racial|disabilit|behinderung|veteran|sexual orientation|religio"
+    r"|gender|geschlecht|\bpronouns?\b|ethnic|\brace\b|racial|disabilit|behinderung|veteran|sexual orientation|religio"
     r"|contact you (about|for|regarding) (future|other|job)|future (job )?opportunit|talent (pool|community)"
     r"|keep your (data|details|application)|career[- ]related information|newsletter|job alert",
     re.IGNORECASE,
@@ -78,7 +78,7 @@ def is_sensitive(field: FormField) -> bool:
 def profile_defaults(fields: Iterable[FormField], name: str, email: str, phone: str) -> dict[str, Answer]:
     """Answers the profile settles without Claude: contact details and the application's documents."""
     first, _, last = (name or "").strip().partition(" ")
-    by_key = {"first_name": first, "last_name": last, "_systemfield_name": name, "email": email,
+    by_key = {"first_name": first, "last_name": last, "_systemfield_name": name, "name": name, "email": email,
               "_systemfield_email": email, "phone": phone, "resume": "cv", "_systemfield_resume": "cv",
               "cover_letter": "cover_letter"}
     defaults = {}

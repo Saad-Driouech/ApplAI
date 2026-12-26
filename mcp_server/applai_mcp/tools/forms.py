@@ -24,8 +24,8 @@ def register(server: MCPServer) -> None:
     ) -> FormGuide:
         """
         The application form of an application that waits in the dashboard: its questions, the job, the
-        profile (with the salary floor and target) and the rules for answering. Greenhouse and Ashby forms
-        only; 'unavailable' says why when there is none. Use the application_id from generate_application or
+        profile (with the salary floor and target) and the rules for answering. Greenhouse, Ashby, Lever and
+        Personio forms only; 'unavailable' says why when there is none. Use the application_id from generate_application or
         list_applications (include_unsent).
         """
         context = await state(ctx).api.form_context(application_id, refresh)
