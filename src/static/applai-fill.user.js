@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ApplAI form filler
 // @namespace    applai
-// @version      1.2.0
-// @description  Fills Ashby, Greenhouse, Lever, Personio and Recruitee application forms with the answers ApplAI prepared. You check and submit.
+// @version      1.3.0
+// @description  Fills Ashby, Greenhouse, Lever, Personio, Recruitee and JOIN application forms with the answers ApplAI prepared. You check and submit.
 // @match        https://jobs.ashbyhq.com/*
 // @match        https://job-boards.greenhouse.io/*
 // @match        https://boards.greenhouse.io/*
@@ -12,6 +12,7 @@
 // @match        https://*.jobs.personio.com/*
 // @match        https://*.recruitee.com/*
 // @match        https://*/o/*/c/*
+// @match        https://join.com/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
 // @connect      __APPLAI_HOST__
@@ -41,7 +42,8 @@
   let saved;
   try { saved = JSON.parse(sessionStorage.getItem(STORE) || "null"); } catch { saved = null; }
   if (!saved || !saved.token) return;
-  const onFormPage = saved.page === here;
+  // JOIN's form continues on /apply/{step}, also after logging in
+  const onFormPage = saved.page === here || (location.host === "join.com" && here.startsWith(saved.page));
   const submittedAt = Number(sessionStorage.getItem(STORE + ":submit-clicked") || 0);
   const awaitingConfirmation = submittedAt && Date.now() - submittedAt < SUBMIT_WINDOW_MS;
   if (!onFormPage && !awaitingConfirmation) return;
@@ -360,13 +362,121 @@
     },
   };
 
+  // JOIN: one question per page, /apply/{step}, and the answers' keys are the step names. The user logs in and
+  // reviews; the script answers the steps and clicks Continue, but never the button that sends the application.
+  const join = {
+    CONTINUE: /^(continue|weiter)$/i,
+    REMOVE: /^(remove file|datei entfernen)$/i,
+    SEND: /apply|bewerben/i,
+    step: () => (location.pathname.match(/\/apply\/([\w-]+)/) || [])[1] || "",
+    button: (text) => [...document.querySelectorAll("button")]
+      .find((b) => text.test(clean(b.textContent)) && b.getBoundingClientRect().height > 0),
+    confirmed() { return this.step() === "success"; },
+    submits(button) { return this.step() === "review" && this.SEND.test(clean(button.textContent)); },
+    async next(step) {
+      if (step === "review" || this.step() !== step) return this.step() !== step;
+      const button = await waitFor(() => { const b = this.button(this.CONTINUE); return b && !b.disabled ? b : null; }, 5000);
+      if (button && this.step() === step) button.click();
+      return !!(await waitFor(() => this.step() !== step, 10000));
+    },
+    async fill(e, file) {
+      if (e.type === "file") {
+        // JOIN keeps the CV of the last application and offers it again
+        this.button(this.REMOVE)?.click();
+        const input = await waitFor(() => !this.button(this.REMOVE) && document.querySelector("input[type=file]"), 6000);
+        if (!input) return "remove the file JOIN kept, then upload the one from the dashboard";
+        attach(input, file);
+        const kept = await waitFor(() => this.button(this.REMOVE) && this.button(this.CONTINUE)?.disabled === false, 30000);
+        return !!kept || "upload not shown";
+      }
+      if (["select", "multiselect", "boolean"].includes(e.type)) {
+        const wanted = e.type === "boolean" ? [e.value === "Yes" ? 0 : 1] : e.option_index;
+        const role = e.type === "multiselect" ? "checkbox" : "radio";
+        const options = await waitFor(() => {
+          const found = [...document.querySelectorAll(`[role=${role}][aria-checked]`)];
+          return found.length > Math.max(...wanted) ? found : null;
+        }, 5000);
+        if (!options) return "options not found on the page";
+        const isOn = (o) => o.getAttribute("aria-checked") === "true";
+        const step = this.step();
+        for (const [i, option] of options.entries()) {
+          // Picking one radio clears the others; a click on a chosen one could clear it
+          if (isOn(option) !== wanted.includes(i) && (role === "checkbox" || wanted.includes(i))) { option.click(); await sleep(150); }
+        }
+        // A single answer moves on by itself
+        return this.step() !== step || !!(await waitFor(() => this.step() !== step || wanted.every((i) => isOn(options[i])), 2000))
+          || "selection not kept";
+      }
+      const el = await waitFor(() => document.querySelector("textarea[name], input[type=text][name]"), 5000);
+      if (!el) return "no input found";
+      setValue(el, e.value);
+      await sleep(250);
+      return sameValue(e, el.value) || digits(el.value) === String(e.value) || `the page shows "${el.value}"`;
+    },
+  };
+
   const adapter = location.host === "jobs.ashbyhq.com" ? ashby
+    : location.host === "join.com" ? join
     : /^jobs(\.eu)?\.lever\.co$/.test(location.host) ? lever
     : /\.jobs\.personio\.(de|com)$/.test(location.host) ? personio
     : /\.greenhouse\.io$/.test(location.host) ? greenhouse
     : recruitee;
 
   // ── Filling ──
+  async function documents(data) {
+    const files = {};
+    for (const [kind, doc] of Object.entries(data.documents || {})) {
+      try {
+        const r = await gm("GET", doc.url, { responseType: "arraybuffer" });
+        files[kind] = new File([r.response], doc.filename, { type: "application/pdf" });
+      } catch (error) {
+        line(`Could not get the ${kind === "cv" ? "CV" : "cover letter"}: ${error.message}`, "err");
+      }
+    }
+    return files;
+  }
+
+  // JOIN's steps, one after the other, until the review
+  async function walk(data, files) {
+    const answers = new Map(data.fill.map((e) => [e.key, e]));
+    const empty = new Map(data.left_empty.map((e) => [e.key, e]));
+    const labels = new Map([...data.missing, ...data.by_hand].map((e) => [e.key, e.label]));
+    const done = new Set();
+    line("Log in to JOIN if it asks. Then I answer step by step and stop at the review.", "soft");
+    for (let last = ""; ;) {
+      const step = await waitFor(() => { const s = join.step(); return s && s !== last ? s : null; }, 30 * 60 * 1000);
+      if (!step) return;
+      last = step;
+      if (step === "success" || step === "verification") return;
+      if (step === "review") {
+        const unasked = done.size ? data.fill.filter((e) => !done.has(e.key)) : [];
+        if (unasked.length) { line("JOIN did not ask for:", "soft", true); unasked.forEach((e) => line(`• ${e.label}`, "soft")); }
+        line("Check every answer and the CV, then send the application yourself. ApplAI records it.", "", true);
+        return;
+      }
+      if (done.has(step)) continue;  // the user went back to change it
+      done.add(step);
+      await sleep(1000);  // the step slides in
+      const entry = answers.get(step), skipped = empty.get(step);
+      if (!entry && !skipped) {
+        line(`Yours: ${labels.get(step) || step.replace(/([A-Z])/g, " $1").toLowerCase()}. Fill or check it, then Continue.`, "warn");
+        continue;
+      }
+      let result = true;
+      if (entry) {
+        const file = entry.type === "file" ? files[entry.value] : null;
+        if (entry.type === "file" && !file) result = "document not available";
+        else { try { result = await join.fill(entry, file); } catch (error) { result = error.message; } }
+      }
+      if (result !== true) { line(`${entry.label}: ${result}. Please do this step yourself.`, "err"); continue; }
+      line(entry ? `✓ ${entry.label}: ${file_name(entry, files) || [].concat(entry.value).join(", ")}`
+        : `${skipped.label}: left empty on purpose, prepared "${[].concat(skipped.prepared).join(", ")}"`, entry ? "ok" : "soft");
+      await sleep(700);
+      if (!(await join.next(step))) line("Please click Continue yourself.", "warn");
+    }
+  }
+  const file_name = (entry, files) => (entry.type === "file" ? files[entry.value]?.name : "");
+
   async function fill() {
     let data;
     try {
@@ -377,22 +487,14 @@
       return;
     }
     panel(`ApplAI · ${data.title} at ${data.company}`);
+    if (adapter === join) return walk(data, await documents(data));
     if (!(await waitFor(() => adapter.ready()))) { line("The form did not appear on this page.", "err"); return; }
     if (adapter.settled && !(await waitFor(() => adapter.settled()))) {
       line("The page was slow to load, so check that every value stayed.", "warn");
     }
     await sleep(800);
 
-    const files = {};
-    for (const [kind, doc] of Object.entries(data.documents || {})) {
-      try {
-        const r = await gm("GET", doc.url, { responseType: "arraybuffer" });
-        files[kind] = new File([r.response], doc.filename, { type: "application/pdf" });
-      } catch (error) {
-        line(`Could not get the ${kind === "cv" ? "CV" : "cover letter"}: ${error.message}`, "err");
-      }
-    }
-
+    const files = await documents(data);
     const failed = [];
     let filled = 0;
     for (const entry of data.fill) {

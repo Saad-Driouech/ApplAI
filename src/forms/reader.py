@@ -1,8 +1,8 @@
 """
 Read a job's application form from its ATS's public pages, so Claude can answer it before the user opens it.
 
-Only reads: Greenhouse's job board API, the GraphQL query Ashby's own job page sends, and the hosted
-application pages of Lever, Personio and Recruitee. Nothing is filled or sent from here; the user's
+Only reads: Greenhouse's job board API, the GraphQL queries Ashby's and JOIN's own job pages send, and the
+hosted application pages of Lever, Personio and Recruitee. Nothing is filled or sent from here; the user's
 browser fills the form and the user submits it.
 """
 from __future__ import annotations
@@ -26,13 +26,14 @@ FIELD_TYPES = ("text", "textarea", "email", "phone", "date", "number", "file", "
 _USER_AGENT = "Mozilla/5.0 (compatible; ApplAI/1.1)"
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _POSTING_ID = {"greenhouse": re.compile(r"^\d{1,20}$"), "ashby": _UUID, "lever": _UUID,
-               "personio": re.compile(r"^\d{1,20}$")}
+               "personio": re.compile(r"^\d{1,20}$"), "join": re.compile(r"^\d{1,20}-[a-z0-9-]{1,200}$")}
 _URL_PATTERNS = (
     # EU boards are also served by the default API and form hosts
     ("greenhouse", re.compile(r"^https://(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/(\d+)")),
     ("ashby", re.compile(r"^https://jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
     ("lever", re.compile(r"^https://jobs(?:\.eu)?\.lever\.co/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
     ("personio", re.compile(r"^https://([A-Za-z0-9-]+)\.jobs\.personio\.(?:de|com)/job/(\d+)")),
+    ("join", re.compile(r"^https://join\.com/companies/([A-Za-z0-9_-]+)/(\d+-[A-Za-z0-9-]+)")),
 )
 _LEVER_EU_HOST = "jobs.eu.lever.co"
 _GREENHOUSE_HOST = re.compile(r"^(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io$")
@@ -71,7 +72,27 @@ _PERSONIO_TYPES = {"text": "text", "option": "select", "multiselect": "multisele
                    "money": "number", "duration": "number"}
 _PERSONIO_HINTS = {"text": "At most 255 characters.", "money": "Gross EUR per year, digits only.",
                    "duration": "In months, a whole number."}
-_NEXT_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
+# JOIN asks one thing per page, /apply/{step}; the field keys are those step names
+_JOIN_QUERY = """
+query JobScreeningQuestions($input: JobScreeningQuestionsInput!) {
+  jobScreeningQuestions(input: $input) {
+    questions { question options type position isRequired questionClass }
+  }
+}
+"""
+_JOIN_IDS = re.compile(r"\bjobId:(\d+),companyId:(\d+)")  # the page's own job id can differ from the address
+_JOIN_DOCUMENT = re.compile(r'\{type:"([A-Z_]+)",constraint:"(REQUIRED|OPTIONAL)"\}')
+_JOIN_DOCUMENTS = {"CV": ("cv", "CV"), "COVER_LETTER": ("coverLetter", "Cover letter")}
+_JOIN_STEPS = {"WORK_AUTHORIZATION": "workAuthorization", "AVAILABILITY": "startAvailability",
+               "SALARY_EXPECTATION": "salaryExpectation"}
+_JOIN_TYPES = {"SINGLE_CHOICE": "select", "MULTI_CHOICE": "multiselect", "BOOLEAN": "boolean",
+               "INTEGER": "number", "TEXT": "textarea"}
+_JOIN_HINTS = {
+    "WORK_AUTHORIZATION": "The options mean, in this order: citizen or permanent right to work; a permit for any "
+                          "employer until it expires; a permit tied to the current employer; needs sponsorship.",
+    "SALARY_EXPECTATION": "Gross EUR per year, digits only.",
+}
+_NEXT_CHUNK =re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
 
 
 class FormError(Exception):
@@ -105,6 +126,8 @@ class Posting:
             return f"https://{self.slug}.jobs.personio.de/job/{self.posting_id}/apply?language=en"
         if self.ats == "recruitee":
             return f"https://{self.slug}/o/{self.posting_id}/c/new"
+        if self.ats == "join":
+            return f"https://join.com/companies/{self.slug}/{self.posting_id}/apply"
         return f"https://jobs.ashbyhq.com/{self.slug}/{self.posting_id}/application"
 
 
@@ -417,6 +440,39 @@ def parse_recruitee(posting: Posting, page: str, url: str = "") -> Form:
     return Form(posting, _recruitee_fields(form), apply_url=url)
 
 
+def parse_join(posting: Posting, page: str, data: dict[str, Any]) -> Form:
+    # Contact details come from the user's JOIN account
+    fields = [FormField(key=_JOIN_DOCUMENTS[kind][0], label=_JOIN_DOCUMENTS[kind][1], type="file",
+                        required=constraint == "REQUIRED")
+              for kind, constraint in dict(_JOIN_DOCUMENT.findall(page)).items() if kind in _JOIN_DOCUMENTS]
+    if not any(f.key == "cv" for f in fields):
+        fields.insert(0, FormField(key="cv", label="CV", type="file", required=True))
+    questions = ((data.get("data") or {}).get("jobScreeningQuestions") or {}).get("questions")
+    if questions is None:
+        raise FormError("JOIN did not return the questions")
+    for q in sorted(questions, key=lambda q: q.get("position") or 0):
+        group = q.get("questionClass") or ""
+        kind = _JOIN_TYPES.get(q.get("type"), "unsupported")
+        fields.append(FormField(key=_JOIN_STEPS.get(group) or f"question-{q['position']}", label=_label(q.get("question")),
+                                type=kind, required=bool(q.get("isRequired")),
+                                options=[_label(o) for o in q.get("options") or []] if "select" in kind else [],
+                                description=_JOIN_HINTS.get(group, "Digits only." if kind == "number" else "")))
+    return Form(posting, fields)
+
+
+def _read_join(posting: Posting, client: httpx.Client) -> Form:
+    _, page = _fetch_page(posting.apply_url, "JOIN")
+    ids = _JOIN_IDS.search(page)
+    if ids is None:
+        raise FormError("JOIN's application page could not be read")
+    variables = {"input": {"jobId": int(ids.group(1)), "companyId": int(ids.group(2)),
+                           "paginationPage": {"page": 1, "pageSize": 100}}}
+    resp = client.post("https://join.com/candidate-api/graphql", params={"operationName": "JobScreeningQuestions"},
+                       json={"operationName": "JobScreeningQuestions", "query": _JOIN_QUERY, "variables": variables})
+    resp.raise_for_status()
+    return parse_join(posting, page, resp.json())
+
+
 def parse_greenhouse(posting: Posting, data: dict[str, Any]) -> Form:
     return Form(posting, _greenhouse_fields(data))
 
@@ -438,6 +494,8 @@ def read_form(posting: Posting, client: Optional[httpx.Client] = None) -> Form:
     client = client or httpx.Client(headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
                                     timeout=15.0, follow_redirects=True)
     try:
+        if posting.ats == "join":
+            return _read_join(posting, client)
         if posting.ats == "greenhouse":
             resp = client.get(f"https://boards-api.greenhouse.io/v1/boards/{posting.slug}/jobs/{posting.posting_id}",
                               params={"questions": "true"})

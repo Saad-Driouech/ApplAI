@@ -1,0 +1,8 @@
+{"data": {"jobScreeningQuestions": {"questions": [
+  {"question": "What is your work authorization status for Germany?", "options": ["I can work here without any restrictions", "I can work here, but only for a limited time", "I can work here, but only for my current employer", "I can't work here yet"], "type": "SINGLE_CHOICE", "position": 1, "isRequired": true, "questionClass": "WORK_AUTHORIZATION"},
+  {"question": "When can you start?", "options": ["Immediately", "Within two weeks", "Within one month", "Within two months", "Within three months", "In more than three months"], "type": "SINGLE_CHOICE", "position": 2, "isRequired": true, "questionClass": "AVAILABILITY"},
+  {"question": "What is your expected gross annual salary in EUR?", "options": null, "type": "INTEGER", "position": 3, "isRequired": false, "questionClass": "SALARY_EXPECTATION"},
+  {"question": "How many years of experience do you have in AI development?", "options": ["No experience", "2-3 years", "3-5 years", "More than 5 years"], "type": "SINGLE_CHOICE", "position": 1001, "isRequired": true, "questionClass": null},
+  {"question": "Do you have a work permit in Germany or Europe?", "options": ["Yes", "No"], "type": "SINGLE_CHOICE", "position": 1002, "isRequired": true, "questionClass": null},
+  {"question": "What is your expereience in autonomous robotics?", "options": ["No experience", "Very little experience", "Little experience", "Medium experience", "Extensive experience", "Very extensive experience"], "type": "MULTI_CHOICE", "position": 1003, "isRequired": true, "questionClass": null}
+]}}}

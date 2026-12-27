@@ -27,7 +27,7 @@ rules, then draft_application and fix any reported problems. generate_applicatio
 an application that waits in the dashboard; the user applies themselves. The same three steps revise the
 documents of an application that still waits: start from the current ones in get_generation_context.
 Forms: for an application that waits, get_form_context gives the posting's form questions (Greenhouse,
-Ashby, Lever, Personio and Recruitee) and the rules; answer every question, salary included, and store them
+Ashby, Lever, Personio, Recruitee and JOIN) and the rules; answer every question, salary included, and store them
 with record_form_answers. If the form asks for answers without AI, leave its open questions to the user.
 The dashboard's Fill & open fills the form in the user's browser; the user checks it and submits. ApplAI
 never submits an application.

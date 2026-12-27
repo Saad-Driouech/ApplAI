@@ -11,7 +11,7 @@ import src.database as db
 from src.forms import answers as fa
 from src.forms import service
 from src.forms.reader import (FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, parse_lever,
-                              parse_personio, parse_recruitee, read_form, resolve)
+                              parse_join, parse_personio, parse_recruitee, read_form, resolve)
 from src.scrapers import single_url
 from tests.test_api_jobs import _insert, cfg  # noqa: F401  (cfg is a fixture)
 from tests.test_sent_and_dismissed import waiting_application
@@ -22,6 +22,7 @@ TACTO = Posting("ashby", "tacto", "6b175aec-f934-4e19-9c0a-3bbc6c3b4825")
 PIGMENT = Posting("lever", "pigment", "89f7a9d0-a339-4cb0-97a9-875694d1e762")
 NETLIGHT = Posting("lever", "netlight", "db1dae89-5298-47f4-9021-55af495ed747")
 PERSONIO = Posting("personio", "personio", "2919688")
+SMAROBIX = Posting("join", "smarobixcom", "17067198-ai-engineer-m-f-d")
 QUANTUM = Posting("recruitee", "career.quantum-systems.com", "senior-machine-learning-engineer-mfd-3")
 
 
@@ -52,7 +53,9 @@ class TestLocate:
         ("mcp", "x", "https://personio.jobs.personio.com/job/2919688?language=de&display=en", PERSONIO),
         ("ats", "recruitee:quantumsystemsgmbh:2813734", f"https://{QUANTUM.slug}/o/{QUANTUM.posting_id}", QUANTUM),
         ("", "", f"https://{QUANTUM.slug}/o/{QUANTUM.posting_id}?utm_source=arbeitnow.com&source=Arbeitnow", QUANTUM),
-        ("mcp", "x", "https://acme.recruitee.com/o/ai-engineer/c/new", Posting("recruitee", "acme.recruitee.com", "ai-engineer")),
+        ("", "", f"{SMAROBIX.apply_url[:-6]}?pid=a06ced45090ea9b50597", SMAROBIX),
+        ("mcp", "x", SMAROBIX.apply_url, SMAROBIX),
+        ("mcp", "x", "https://acme.recruitee.com/o/ai-engineer/c/new",Posting("recruitee", "acme.recruitee.com", "ai-engineer")),
     ])
     def test_found(self, source, external_id, url, expected):
         assert locate(source, external_id, url) == expected
@@ -74,6 +77,8 @@ class TestLocate:
         ("mcp", "x", "https://10.0.0.5/o/ai-engineer"),
         ("mcp", "x", "https://acme.recruitee.com:8443/o/ai-engineer"),
         ("mcp", "x", "https://acme.recruitee.com/o/../admin"),
+        ("mcp", "x", "https://join.com/companies/acme"),
+        ("mcp", "x", "https://join.com/companies/acme/123"),
     ])
     def test_not_supported(self, source, external_id, url):
         assert locate(source, external_id, url) is None
@@ -288,6 +293,58 @@ class TestRecruitee:
             read_form(Posting("recruitee", "intranet.example.com", "x"))
 
 
+JOIN_PAGE = ('<script>x={flow:$R[49]={jobId:16900517,companyId:190473,companySlug:"smarobixcom"},documentsConfig:$R[319]='
+             '[$R[320]={type:"CV",constraint:"REQUIRED"},$R[321]={type:"COVER_LETTER",constraint:"OPTIONAL"}]}</script>')
+
+
+class TestJoin:
+    def _client(self, seen):
+        def handler(req):
+            seen.append((str(req.url), json.loads(req.content)["variables"]["input"]))
+            return httpx.Response(200, json=_fixture("join_smarobix.json"))
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    def test_keys_are_the_steps_of_the_form(self, web):
+        web(lambda req: httpx.Response(200, text=JOIN_PAGE))
+        seen = []
+        form = read_form(SMAROBIX, self._client(seen))
+        assert [(f.key, f.type, f.required) for f in form.fields] == [
+            ("cv", "file", True), ("coverLetter", "file", False), ("workAuthorization", "select", True),
+            ("startAvailability", "select", True), ("salaryExpectation", "number", False),
+            ("question-1001", "select", True), ("question-1002", "select", True), ("question-1003", "multiselect", True)]
+        # The page's own job id, not the one in the address
+        assert seen == [("https://join.com/candidate-api/graphql?operationName=JobScreeningQuestions",
+                         {"jobId": 16900517, "companyId": 190473, "paginationPage": {"page": 1, "pageSize": 100}})]
+        fields = _by_key(form)
+        assert "until it expires" in fields["workAuthorization"].description
+        assert fields["question-1001"].options[1] == "2-3 years"
+        got = {k: a.value for k, a in fa.profile_defaults(form.fields, "Jane Doe", "j@x.de", "1").items()}
+        assert got == {"cv": "cv", "coverLetter": "cover_letter"}
+
+    def test_types_the_filler_cannot_set(self):
+        questions = [{"question": "Q", "options": None, "type": t, "position": i, "isRequired": False, "questionClass": None}
+                     for i, t in enumerate(("DATE", "FILE", "BOOLEAN", "TEXT", "NEW_KIND"), 1)]
+        form = parse_join(SMAROBIX, "", {"data": {"jobScreeningQuestions": {"questions": questions}}})
+        assert [f.type for f in form.fields] == ["file", "unsupported", "unsupported", "boolean", "textarea", "unsupported"]
+
+    def test_closed_or_unreadable(self, web):
+        web(lambda req: httpx.Response(410))
+        with pytest.raises(FormError, match="closed or no longer on JOIN"):
+            read_form(SMAROBIX, self._client([]))
+        web(lambda req: httpx.Response(200, text="<html></html>"))
+        with pytest.raises(FormError, match="could not be read"):
+            read_form(SMAROBIX, self._client([]))
+        with pytest.raises(FormError, match="did not return"):
+            parse_join(SMAROBIX, "", {"data": None, "errors": [{}]})
+
+    def test_plan_gives_option_positions(self):
+        fields = [_field("workAuthorization", type="select", required=True, options=["A", "B", "C"]),
+                  _field("question-1003", type="multiselect", required=True, options=["A", "B", "C"])]
+        answers = fa.merged(fields, {}, [{"key": "workAuthorization", "value": "B"},
+                                         {"key": "question-1003", "value": ["A", "C"]}])
+        assert [e["option_index"] for e in fa.plan(fields, answers)["fill"]] == [[1], [0, 2]]
+
+
 class TestReadForm:
     def _client(self, handler):
         return httpx.Client(transport=httpx.MockTransport(handler))
@@ -475,7 +532,7 @@ class TestService:
 
     def test_unsupported_posting(self, cfg):  # noqa: F811
         app_id = waiting_application(cfg, "j2")
-        with pytest.raises(service.FormUnavailable, match="Lever, Personio and Recruitee"):
+        with pytest.raises(service.FormUnavailable, match="Personio, Recruitee and JOIN"):
             service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
 
     def test_answers_are_replaced_only_with_revise(self, cfg, monkeypatch):  # noqa: F811

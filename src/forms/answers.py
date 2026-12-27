@@ -222,5 +222,8 @@ def plan(fields: list[FormField], answers: dict[str, Answer]) -> dict[str, list[
             entry["value"] = value
             if f.type == "date":
                 entry["value_us"] = _us_date(value)
+            if f.type in ("select", "multiselect"):
+                chosen = value if isinstance(value, list) else [value]
+                entry["option_index"] = [f.options.index(v) for v in chosen if v in f.options]
             result["fill"].append(entry)
     return result

@@ -2,7 +2,7 @@
 
 **Automated job application pipeline for AI/ML/Data Science roles.**
 
-Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and collects ready-to-apply packages in a private dashboard for human review. For Greenhouse, Ashby, Lever, Personio and Recruitee forms, Claude prepares every answer and a userscript in your own browser fills the form. You check it and click submit yourself: the system never submits, never logs into anything as you, and stores no passwords.
+Scrapes job boards, scores relevance with LLMs, generates tailored CVs and cover letters, and collects ready-to-apply packages in a private dashboard for human review. For Greenhouse, Ashby, Lever, Personio, Recruitee and JOIN forms, Claude prepares every answer and a userscript in your own browser fills the form. You check it and click submit yourself: the system never submits, never logs into anything as you, and stores no passwords.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ Two ways to run it:
 - **Document generation** — Anthropic API tailors a LaTeX CV and a LaTeX cover letter, both compiled to PDF
 - **Pending folder workflow** — Documents generated into `.pending/{app_id}/`, moved to `{country}/{company}/{role}/` once you applied, deleted when you dismiss the job
 - **Dashboard** — One page for phone and computer: applications waiting for you (score, reasoning, job link, PDFs) with **Applied**, **Not for me** and **Job gone**, postings found closed set apart (checked daily after a scrape), interviews and offers, recent status changes, and every application with its history
-- **Form filling** — For postings on Greenhouse, Ashby, Lever, Personio and Recruitee, also when they come through Arbeitnow, ApplAI reads the form's questions from the ATS's public API or hosted application page and Claude answers all of them, salary included (researched for the company and city, never below your floor). If a form asks for answers without AI, its open questions are left to you. **Fill & open** in the dashboard opens the form, and the ApplAI userscript (Tampermonkey on a computer, the Userscripts app in Safari on an iPhone) fills it in your browser. Salary, notice period, start date, demographic questions and consent to future contact are filled only when the form requires them. You submit; the userscript sees the confirmation and ApplAI records the application as sent
+- **Form filling** — For postings on Greenhouse, Ashby, Lever, Personio, Recruitee and JOIN (you log in to JOIN yourself), also when they come through Arbeitnow, ApplAI reads the form's questions from the ATS's public API or hosted application page and Claude answers all of them, salary included (researched for the company and city, never below your floor). If a form asks for answers without AI, its open questions are left to you. **Fill & open** in the dashboard opens the form, and the ApplAI userscript (Tampermonkey on a computer, the Userscripts app in Safari on an iPhone) fills it in your browser. Salary, notice period, start date, demographic questions and consent to future contact are filled only when the form requires them. You submit; the userscript sees the confirmation and ApplAI records the application as sent
 - **Discord notifications** — One message per run with the new applications and a link to the dashboard
 - **Security-first design** — 5-stage JD sanitizer, LaTeX safety checks, Ed25519 Discord signature verification, parameterized SQL
 - **n8n orchestration** — 12-hour cron workflow triggers all pipeline phases via HTTP
@@ -183,7 +183,7 @@ Application forms (Claude answers, your browser fills, you submit):
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/applications/{id}/form` | The posting's form questions (read once from Greenhouse, Ashby, Lever, Personio or Recruitee; `?refresh=true` reads again), the job, profile defaults, recorded answers and the answer rules; `unavailable` says why there is no form |
+| `GET` | `/applications/{id}/form` | The posting's form questions (read once from Greenhouse, Ashby, Lever, Personio, Recruitee or JOIN; `?refresh=true` reads again), the job, profile defaults, recorded answers and the answer rules; `unavailable` says why there is no form |
 | `POST` | `/applications/{id}/form/answers` | Store Claude's answers after checking them against the fields (`revise=true` to replace); returns what will be filled, left empty, or left to you |
 | `POST` | `/applications/{id}/fill-link` | The form's link with a token, valid 2 hours, for this application only; a new link replaces the old one |
 | `GET` | `/fill/{token}` | What the userscript fills, plus `/fill/{token}/documents/{cv\|cover_letter}`, `POST /fill/{token}/submitted` (records the application as sent) and `POST /fill/{token}/fields` (fields on the page ApplAI didn't know) |

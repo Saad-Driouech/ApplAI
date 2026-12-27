@@ -563,6 +563,8 @@ class FormPlanEntry(BaseModel):
     required: bool
     value: Optional[str | list[str]] = None
     value_us: Optional[str] = Field(None, description="Dates as MM/DD/YYYY, for forms that take them that way")
+    option_index: Optional[list[int]] = Field(None, description="The chosen options' positions, for forms that show "
+                                                                "them in another language")
     prepared: Optional[str | list[str]] = Field(None, description="The answer kept back for an optional question")
     reasoning: Optional[str] = None
 
