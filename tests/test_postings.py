@@ -92,10 +92,10 @@ class TestCheckWaiting:
             assert _states(cfg) == {"j1": expected}
 
 
-def test_dashboard_shows_the_state_and_offers_no_form_for_closed_postings(client, cfg):  # noqa: F811
+def test_closed_postings_are_only_flagged(client, cfg):  # noqa: F811
+    """The check can be wrong, so the application keeps waiting with its form and documents."""
     app_id = waiting_application(cfg, "j1", source_url=ASHBY)
-    for state, fillable in (("open", True), ("closed", False)):
-        with db.get_conn(cfg.paths.db_path) as conn:
-            db.save_posting_state(conn, app_id, state)
-        [app] = client.get("/dashboard", headers=KEY).json()["waiting"]
-        assert (app["posting_state"], app["fillable"]) == (state, fillable)
+    assert postings.check_waiting(cfg.paths.db_path, check=lambda r: "closed", pause=0) == 1
+    [app] = client.get("/dashboard", headers=KEY).json()["waiting"]
+    assert (app["application_id"], app["posting_state"], app["fillable"]) == (app_id, "closed", True)
+    assert client.get(f"/applications/{app_id}/documents/cv", headers=KEY).status_code == 200

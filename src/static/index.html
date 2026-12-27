@@ -231,7 +231,7 @@ function waitingCard(app) {
       ${links(app, app.cv_path)}
       ${app.fillable ? formBlock(app) : ''}
       <div class="actions">
-        ${app.fillable ? '<button class="main" data-fill>Fill & open</button>' : ''}
+        ${app.fillable ? `<button${app.posting_state === 'closed' ? '' : ' class="main"'} data-fill>Fill & open</button>` : ''}
         <button${app.fillable || app.posting_state === 'closed' ? '' : ' class="main"'} data-decide="applied">Applied</button>
         <button data-decide="rejected">Not for me</button>
         <button${app.posting_state === 'closed' ? ' class="main"' : ''} data-decide="gone">Job gone</button>
