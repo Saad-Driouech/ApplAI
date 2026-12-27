@@ -44,6 +44,10 @@ class JobFetchError(ValueError):
     """The URL is not allowed, could not be fetched, or holds no readable job description."""
 
 
+class PageGone(JobFetchError):
+    """The page does not exist (any more): HTTP 404 or 410."""
+
+
 def _check_public_https(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
@@ -60,8 +64,9 @@ def _check_public_https(url: str) -> None:
             raise JobFetchError(f"Host {parts.hostname} resolves to a non-public address")
 
 
-def _download(url: str) -> tuple[str, str]:
+def download(url: str, max_bytes: int | None = None) -> tuple[str, str]:
     """GET with manual redirect handling so every hop is re-validated. Returns (final_url, html)."""
+    limit = max_bytes or MAX_BYTES
     with httpx.Client(headers=_HEADERS, timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
         for _ in range(MAX_REDIRECTS + 1):
             _check_public_https(url)
@@ -72,13 +77,15 @@ def _download(url: str) -> tuple[str, str]:
                         raise JobFetchError("Redirect without a Location header")
                     url = urljoin(url, location)
                     continue
+                if resp.status_code in (404, 410):
+                    raise PageGone(f"Fetching the page failed with HTTP {resp.status_code}")
                 if resp.status_code >= 400:
                     raise JobFetchError(f"Fetching the page failed with HTTP {resp.status_code}")
                 body = bytearray()
                 for chunk in resp.iter_bytes():
                     body.extend(chunk)
-                    if len(body) > MAX_BYTES:
-                        raise JobFetchError("Page is larger than the 2 MB limit")
+                    if len(body) > limit:
+                        raise JobFetchError(f"Page is larger than the {limit // (1024 * 1024)} MB limit")
                 return url, body.decode(resp.encoding or "utf-8", errors="replace")
     raise JobFetchError(f"More than {MAX_REDIRECTS} redirects")
 
@@ -166,7 +173,7 @@ def fetch_linkedin_job(job_id: str) -> dict:
     LinkedIn rate-limits quickly and blocks most datacenter addresses.
     """
     try:
-        _, html = _download(_LINKEDIN_GUEST.format(job_id=job_id))
+        _, html = download(_LINKEDIN_GUEST.format(job_id=job_id))
     except JobFetchError as exc:
         raise JobFetchError(f"LinkedIn did not return job {job_id} ({exc}); find the employer's own posting "
                             "or paste the job description text") from exc
@@ -198,7 +205,7 @@ def fetch_job_posting(url: str) -> dict:
     """
     if job_id := linkedin_job_id(url):
         return fetch_linkedin_job(job_id)
-    final_url, html = _download(url.strip())
+    final_url, html = download(url.strip())
     soup = BeautifulSoup(html, "lxml")
     raw = _from_json_ld(soup) or _from_page_text(soup)
     raw["description"] = strip_html(raw["description"])

@@ -177,7 +177,7 @@ from src.pipeline import (
     score_single_job,
 )
 from src.scrapers import ats
-from src.scrapers.single_url import JobFetchError, _download, fetch_job_posting, linkedin_job_id
+from src.scrapers.single_url import JobFetchError, download, fetch_job_posting, linkedin_job_id
 from src.utils.file_manager import PREVIOUS, final_dir, final_filenames, pending_dir, replace_documents
 from src.utils.jd_sanitizer import sanitize_jd
 from src.utils.locks import PhaseBusy, phase_lock
@@ -1332,7 +1332,7 @@ def userscript():
 def detect_board(req: DetectRequest):
     """Find a company's public ATS job board, from its careers URL or by guessing slugs from its name."""
     with ats.board_client() as get:
-        candidates = ats.detect_ats(get, req.name, req.careers_url, download=_download)
+        candidates = ats.detect_ats(get, req.name, req.careers_url, download=download)
     return DetectResponse(candidates=[BoardCandidate(**vars(c)) for c in candidates])
 
 

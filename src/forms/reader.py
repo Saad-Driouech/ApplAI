@@ -17,6 +17,7 @@ import httpx
 from bs4 import BeautifulSoup, Tag
 
 from src.scrapers.ats import valid_slug
+from src.scrapers.single_url import JobFetchError, PageGone, download
 
 SUPPORTED_ATS = ("greenhouse", "ashby", "lever", "personio")
 FIELD_TYPES = ("text", "textarea", "email", "phone", "date", "number", "file", "select", "multiselect",
@@ -27,12 +28,16 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _POSTING_ID = {"greenhouse": re.compile(r"^\d{1,20}$"), "ashby": _UUID, "lever": _UUID,
                "personio": re.compile(r"^\d{1,20}$")}
 _URL_PATTERNS = (
-    ("greenhouse", re.compile(r"^https://(?:job-boards|boards)\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/(\d+)")),
+    # EU boards are also served by the default API and form hosts
+    ("greenhouse", re.compile(r"^https://(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/(\d+)")),
     ("ashby", re.compile(r"^https://jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
     ("lever", re.compile(r"^https://jobs(?:\.eu)?\.lever\.co/([A-Za-z0-9._-]+)/([0-9a-f-]{36})", re.IGNORECASE)),
     ("personio", re.compile(r"^https://([A-Za-z0-9-]+)\.jobs\.personio\.(?:de|com)/job/(\d+)")),
 )
 _LEVER_EU_HOST = "jobs.eu.lever.co"
+_GREENHOUSE_HOST = re.compile(r"^(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io$")
+_ARBEITNOW_JOB = re.compile(r"^(https://www\.arbeitnow\.(?:com|nl|co\.uk|ch|fr)/jobs/companies/[^/?#]+/[^/?#]+)/?(?:[?#]|$)")
+_MAX_PAGE_BYTES = 8 * 1024 * 1024  # career sites inline their styles and translations
 
 _ASHBY_QUERY = """
 query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
@@ -125,10 +130,33 @@ def locate(source: str, external_id: str, source_url: str) -> Optional[Posting]:
         if match := pattern.match(url):
             return _valid(ats, match.group(1), match.group(2).lower(), eu=eu)
     parts = urlsplit(url)
-    if parts.netloc in ("job-boards.greenhouse.io", "boards.greenhouse.io") and parts.path.endswith("/job_app"):
+    if _GREENHOUSE_HOST.match(parts.netloc) and parts.path.endswith("/job_app"):
         query = parse_qs(parts.query)
         return _valid("greenhouse", (query.get("for") or [""])[0], (query.get("token") or [""])[0])
     return None
+
+
+def _fetch_page(url: str, site: str) -> tuple[str, str]:
+    """(final URL, page) through the downloader that refuses non-public addresses. Raises FormError."""
+    try:
+        return download(url, _MAX_PAGE_BYTES)
+    except PageGone as exc:
+        raise FormError(f"The posting is closed or no longer on {site}") from exc
+    except (JobFetchError, httpx.HTTPError) as exc:
+        raise FormError(f"{site} did not answer: {exc or type(exc).__name__}") from exc
+
+
+def resolve(source: str, source_url: str) -> Optional[str]:
+    """Where the apply link of an Arbeitnow job leads, or None for other jobs. Raises FormError."""
+    match = _ARBEITNOW_JOB.match(source_url or "") if source == "arbeitnow" else None
+    if match is None:
+        return None
+    url, _ = _fetch_page(f"{match.group(1)}/apply", "Arbeitnow")
+    parts = urlsplit(url)
+    # Greenhouse sends closed postings to the company's board
+    if _GREENHOUSE_HOST.match(parts.netloc) and "error" in parse_qs(parts.query):
+        raise FormError("The posting is closed or no longer on Greenhouse")
+    return url
 
 
 def _text(html: Optional[str]) -> str:

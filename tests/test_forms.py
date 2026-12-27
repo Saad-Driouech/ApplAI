@@ -1,5 +1,7 @@
 """Tests for src/forms: reading Greenhouse, Ashby, Lever and Personio forms, checking answers and the fill plan."""
+import functools
 import json
+import socket
 from pathlib import Path
 
 import httpx
@@ -9,7 +11,8 @@ import src.database as db
 from src.forms import answers as fa
 from src.forms import service
 from src.forms.reader import (FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, parse_lever,
-                              parse_personio, read_form)
+                              parse_personio, read_form, resolve)
+from src.scrapers import single_url
 from tests.test_api_jobs import _insert, cfg  # noqa: F401  (cfg is a fixture)
 from tests.test_sent_and_dismissed import waiting_application
 
@@ -39,6 +42,8 @@ class TestLocate:
         ("ats", "ashby:tacto:6b175aec-f934-4e19-9c0a-3bbc6c3b4825", "", TACTO),
         ("mcp", "x", "https://job-boards.greenhouse.io/sumup/jobs/8712443002?gh_src=li", SUMUP),
         ("mcp", "x", "https://boards.greenhouse.io/embed/job_app?for=sumup&token=8712443002", SUMUP),
+        ("mcp", "x", "https://job-boards.eu.greenhouse.io/sumup/jobs/8712443002?utm_source=arbeitnow.com", SUMUP),
+        ("mcp", "x", "https://job-boards.eu.greenhouse.io/embed/job_app?for=sumup&token=8712443002", SUMUP),
         ("mcp", "x", "https://jobs.ashbyhq.com/tacto/6B175AEC-F934-4E19-9C0A-3BBC6C3B4825/application", TACTO),
         ("ats", f"lever:pigment:{PIGMENT.posting_id}", f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}", PIGMENT),
         ("mcp", "x", f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}/apply?lever-source=LinkedIn", PIGMENT),
@@ -58,7 +63,7 @@ class TestLocate:
         ("ats", "personio:a.b:2919688", ""),
         ("ats", "greenhouse:sumup:not-a-number", ""),
         ("ats", "greenhouse:../etc:1", ""),
-        ("mcp", "x", "https://job-boards.eu.greenhouse.io/acme/jobs/123"),
+        ("mcp", "x", "https://job-boards.greenhouse.io.evil.com/acme/jobs/123"),
         ("mcp", "x", "https://sumup.com/careers/positions/8712443002?gh_jid=8712443002"),
         ("manual", "x", ""),
     ])
@@ -70,6 +75,66 @@ class TestLocate:
         assert TACTO.apply_url == f"https://jobs.ashbyhq.com/tacto/{TACTO.posting_id}/application"
         assert PIGMENT.apply_url == f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}/apply"
         assert PERSONIO.apply_url == "https://personio.jobs.personio.de/job/2919688/apply?language=en"
+
+
+ARBEITNOW = "https://www.arbeitnow.com/jobs/companies/tacto/builder-munich-1"
+PUBLIC_HOSTS = {"www.arbeitnow.com", "jobs.ashbyhq.com", "job-boards.greenhouse.io", "join.com",
+                "career.quantum-systems.com"}
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """Answer the page downloader's requests with a handler; hosts outside PUBLIC_HOSTS are private."""
+    def getaddrinfo(host, port, *args, **kwargs):
+        address = "93.184.216.34" if host in PUBLIC_HOSTS else "10.0.0.5"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+    monkeypatch.setattr(single_url.socket, "getaddrinfo", getaddrinfo)
+
+    def install(handler):
+        monkeypatch.setattr(single_url.httpx, "Client",
+                            functools.partial(httpx.Client, transport=httpx.MockTransport(handler)))
+    return install
+
+
+def _redirect(target, status=200):
+    """Arbeitnow's apply link sends the visitor to target, which answers with status."""
+    def handler(req):
+        if str(req.url) == f"{ARBEITNOW}/apply":
+            return httpx.Response(302, headers={"location": target})
+        return httpx.Response(status, text="<html></html>")
+    return handler
+
+
+class TestResolve:
+    def test_follows_the_apply_link(self, web):
+        target = f"https://jobs.ashbyhq.com/tacto/{TACTO.posting_id}/application?utm_source=arbeitnow.com"
+        web(_redirect(target))
+        assert resolve("arbeitnow", f"{ARBEITNOW}?ref=x") == target
+        assert locate("", "", target) == TACTO
+
+    @pytest.mark.parametrize("source,url", [
+        ("arbeitnow", "https://evil.com/jobs/companies/a/b"), ("arbeitnow", "https://www.arbeitnow.com/blog/x"),
+        ("arbeitnow", ""), ("mcp", ARBEITNOW),
+    ])
+    def test_other_links_are_not_requested(self, web, source, url):
+        web(lambda req: pytest.fail("requested"))
+        assert resolve(source, url) is None
+
+    @pytest.mark.parametrize("handler", [
+        lambda req: httpx.Response(410),
+        _redirect("https://join.com/companies/acme/1", 404),
+        _redirect("https://job-boards.greenhouse.io/acme?error=true"),
+    ])
+    def test_closed(self, web, handler):
+        web(handler)
+        with pytest.raises(FormError, match="closed"):
+            resolve("arbeitnow", ARBEITNOW)
+
+    def test_private_addresses_are_refused(self, web):
+        web(_redirect("https://internal.example.com/admin"))
+        with pytest.raises(FormError, match="non-public"):
+            resolve("arbeitnow", ARBEITNOW)
 
 
 class TestParse:
@@ -295,6 +360,21 @@ class TestService:
         service.ensure_form(cfg.paths.db_path, app_id, read=read)
         row = service.ensure_form(cfg.paths.db_path, app_id, read=read)
         assert calls == [TACTO] and row["apply_url"] == TACTO.apply_url
+
+    def test_form_behind_an_arbeitnow_link(self, cfg, web):  # noqa: F811
+        app_id = waiting_application(cfg, "j1", source="arbeitnow", source_url=ARBEITNOW)
+        web(_redirect(f"https://jobs.ashbyhq.com/tacto/{TACTO.posting_id}/application"))
+        row = service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
+        assert (row["ats"], row["apply_url"]) == ("ashby", TACTO.apply_url)
+
+    def test_arbeitnow_link_to_an_unsupported_or_closed_posting(self, cfg, web):  # noqa: F811
+        app_id = waiting_application(cfg, "j1", source="arbeitnow", source_url=ARBEITNOW)
+        web(_redirect("https://join.com/companies/acme/1"))
+        with pytest.raises(service.FormUnavailable, match="another site"):
+            service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
+        web(lambda req: httpx.Response(410))
+        with pytest.raises(service.FormUnavailable, match="closed"):
+            service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
 
     def test_unsupported_posting(self, cfg):  # noqa: F811
         app_id = waiting_application(cfg, "j2")

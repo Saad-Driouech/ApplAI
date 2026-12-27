@@ -20,7 +20,7 @@ from typing import Optional
 import src.database as db
 from src.config import load_paths
 from src.scrapers import ats
-from src.scrapers.single_url import _download
+from src.scrapers.single_url import download
 from src.utils.file_manager import COUNTRY_FOLDERS
 
 SUGGESTIONS = Path(__file__).with_name("watchlist_suggestions.txt")
@@ -56,7 +56,7 @@ def suggested_companies(path: Path = SUGGESTIONS) -> list[dict]:
 
 
 def _detect(get, company: dict) -> list[dict]:
-    found = ats.detect_ats(get, company["name"], company["careers_url"], download=_download)
+    found = ats.detect_ats(get, company["name"], company["careers_url"], download=download)
     candidates = [c for c in found if c.job_count]
     failed = [c for c in found if c.error]
     rows = [{**company, "watch": False, "ats": c.ats, "slug": c.slug, "found_by": c.found_by,

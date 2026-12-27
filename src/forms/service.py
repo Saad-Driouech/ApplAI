@@ -15,7 +15,7 @@ from typing import Any, Callable, Optional
 
 import src.database as db
 from src.forms import answers as form_answers
-from src.forms.reader import Form, FormError, FormField, Posting, locate, read_form
+from src.forms.reader import Form, FormError, FormField, Posting, locate, read_form, resolve
 
 TOKEN_HOURS = 2
 UNSUPPORTED = ("ApplAI fills Greenhouse, Ashby, Lever and Personio forms only; this posting is on another site, "
@@ -80,9 +80,11 @@ def ensure_form(db_path: Path, application_id: str, *, refresh: bool = False,
     if row is not None and not refresh:
         return row
     posting = locate(app["source"], app["external_id"], app["source_url"])
-    if posting is None:
-        raise FormUnavailable(UNSUPPORTED)
     try:
+        if posting is None and (url := resolve(app["source"], app["source_url"])):
+            posting = locate("", "", url)
+        if posting is None:
+            raise FormUnavailable(UNSUPPORTED)
         form = read(posting)
     except FormError as exc:
         raise FormUnavailable(str(exc)) from exc

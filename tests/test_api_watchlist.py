@@ -57,7 +57,7 @@ def test_detect_returns_board_candidates(client, monkeypatch):
     [c] = resp.json()["candidates"]
     assert (c["ats"], c["slug"], c["found_by"], c["job_count"]) == ("greenhouse", "helsing", "page", 2)
     # The careers page is fetched with the SSRF-checked downloader
-    assert seen["download"] is api._download
+    assert seen["download"] is api.download
 
 
 @pytest.mark.parametrize("body", [
