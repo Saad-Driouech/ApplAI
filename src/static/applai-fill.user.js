@@ -176,7 +176,9 @@
 
   // ── Adapters: find and set one field ──
   // confirmed(): the page shows that the application was sent
+  // shown(key): the text the field holds now
   const ashby = {
+    shown(key) { return this.box(key)?.querySelector("textarea, input:not([type=file]):not([type=radio]):not([type=checkbox])")?.value; },
     ready: () => document.querySelector("[data-field-path]"),
     // Ashby replaces the form with a message
     confirmed: () => !document.querySelector("[data-field-path]") && SUCCESS.test(bodyText()),
@@ -223,6 +225,9 @@
   };
 
   const greenhouse = {
+    shown: (key) => document.getElementById(key)?.value,
+    // The page's scripts add the country list to the phone field; until then dropdowns don't open and text is lost
+    settled: () => !document.getElementById("phone") || document.querySelector(".iti"),
     ready: () => document.getElementById("first_name") || document.querySelector("form input"),
     // Greenhouse moves to a confirmation page
     confirmed: () => /\/confirmation/.test(location.pathname),
@@ -262,6 +267,7 @@
   // Lever reads the resume and fills contact fields from it, but only those nobody changed.
   const lever = {
     form: () => document.getElementById("application-form"),
+    shown(key) { return this.form()?.querySelector(`[name="${CSS.escape(key)}"]:not([type=hidden])`)?.value; },
     ready() { return this.form(); },
     // Lever's confirmation page is /thanks; its message is the fallback
     confirmed: () => /\/thanks\/?$/.test(location.pathname) ||
@@ -295,6 +301,7 @@
   // Personio: a React form; each field's control has the id field-{name}, documents are documents.{category}
   const personio = {
     form: () => document.querySelector("form [id^=field-]")?.closest("form"),
+    shown: (key) => document.getElementById(`field-${key}`)?.value,
     ready() { return this.form(); },
     // The company's thank-you message replaces the form, on the same page
     confirmed() {
@@ -335,6 +342,7 @@
   // Recruitee: a React form on the company's career site; the inputs keep their names, their ids are generated
   const recruitee = {
     form: () => document.getElementById("offer-application-form"),
+    shown(key) { return this.form() ? this.inputs(key)[0]?.value : undefined; },
     ready() { return this.form(); },
     // The server sends the form before its scripts run, and values set until then are lost. The page adds the
     // captcha once they do.
@@ -502,18 +510,38 @@
     await sleep(800);
 
     const files = await documents(data);
-    const failed = [];
-    let filled = 0;
-    for (const entry of data.fill) {
+    const results = new Map();
+    const fillOne = async (entry) => {
       const file = entry.type === "file" ? files[entry.value] : null;
       let result;
       if (entry.type === "file" && !file) result = "document not available";
       else {
         try { result = await adapter.fill(entry, file); } catch (error) { result = error.message; }
       }
-      if (result === true) filled++; else failed.push(`${entry.label}: ${result}`);
+      results.set(entry, result);
       await sleep(120);
+    };
+    const uploads = data.fill.filter((e) => e.type === "file");
+    for (const entry of data.fill) if (entry.type !== "file") await fillOne(entry);
+    for (const entry of uploads) await fillOne(entry);
+    // A page whose scripts start late ignores the first dropdowns and files and empties the first text fields:
+    // try what failed once more, then type again what is empty
+    for (const entry of data.fill.filter((e) => results.get(e) !== true)) {
+      const first = results.get(entry);
+      await fillOne(entry);
+      // An upload still under way hides its input
+      if (entry.type === "file" && results.get(entry) === "not found on the page") results.set(entry, first);
     }
+    const written = data.fill.filter((e) => textLike(e.type) || e.type === "textarea");
+    const emptied = () => written.filter((e) => adapter.shown(e.key) === "");
+    for (let round = 0; round < 4; round++) {
+      await sleep(1000);
+      for (const entry of emptied()) await fillOne(entry);
+    }
+    emptied().forEach((e) => results.set(e, "the page emptied it"));
+
+    const failed = data.fill.filter((e) => results.get(e) !== true).map((e) => `${e.label}: ${results.get(e)}`);
+    const filled = data.fill.length - failed.length;
 
     line(`Filled ${filled} of ${data.fill.length} fields.`, filled === data.fill.length ? "ok" : "warn");
     if (failed.length) { line("Not filled, please fill these yourself:", "err", true); failed.forEach((f) => line(`• ${f}`, "err")); }
