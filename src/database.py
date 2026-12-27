@@ -27,7 +27,7 @@ from src.matching.language import german_requirement
 log = get_logger(__name__)
 
 # Bump this when the schema changes.
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 # Failed attempts at the current stage (scoring or generation) before a job is marked 'failed'
 MAX_ATTEMPTS = 3
@@ -242,6 +242,11 @@ _MIGRATIONS = {
     16: [
         # German "or" English, and "fluent English and German at B2", no longer count as German requirements
         lambda conn: _recompute_german_levels(conn),
+    ],
+    17: [
+        # Whether the posting is still online: open, closed or link_dead (NULL = not known yet)
+        "ALTER TABLE applications ADD COLUMN posting_state TEXT",
+        "ALTER TABLE applications ADD COLUMN posting_checked_at TEXT",
     ],
 }
 
@@ -961,12 +966,35 @@ def list_waiting_applications(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Applications neither sent nor dismissed, best score first, then newest."""
     # Interpolates module constants only
     sql = f"""
-        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at, j.external_id, j.german_level
+        SELECT {_APPLICATION_COLUMNS}, j.score_reasoning, j.posted_at, j.external_id, j.german_level,
+               a.posting_state
         FROM applications a JOIN jobs j ON j.id = a.job_id
         WHERE a.app_status IS NULL AND a.user_decision IS NULL
         ORDER BY j.score DESC, a.generated_at DESC
     """  # nosec B608
     return conn.execute(sql).fetchall()
+
+
+def list_postings_to_check(conn: sqlite3.Connection, checked_before: str, limit: int) -> list[sqlite3.Row]:
+    """Waiting applications whose posting was never checked or not since checked_before, longest ago first."""
+    return conn.execute(
+        """
+        SELECT a.id AS application_id, j.source, j.external_id, j.source_url, f.apply_url
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        LEFT JOIN application_forms f ON f.application_id = a.id
+        WHERE a.app_status IS NULL AND a.user_decision IS NULL AND j.source_url != ''
+          AND (a.posting_checked_at IS NULL OR a.posting_checked_at < ?)
+        ORDER BY a.posting_checked_at IS NOT NULL, a.posting_checked_at, j.score DESC
+        LIMIT ?
+        """,
+        (checked_before, limit),
+    ).fetchall()
+
+
+def save_posting_state(conn: sqlite3.Connection, application_id: str, state: Optional[str]) -> None:
+    """Record a check of the posting; without a clear answer (None) the last known state stays."""
+    conn.execute("UPDATE applications SET posting_state = coalesce(?, posting_state), posting_checked_at = ? WHERE id = ?",
+                 (state, _now(), application_id))
 
 
 def get_waiting_application(conn: sqlite3.Connection, job_id: str) -> Optional[sqlite3.Row]:

@@ -29,6 +29,7 @@ import src.database as db
 import src.logger as logger_module
 from src.config import get as get_config
 from src.logger import get_logger
+from src.postings import check_waiting
 from src.utils.locks import phase_lock
 
 log = get_logger(__name__)
@@ -101,6 +102,11 @@ def phase_scrape(cfg) -> int:
     for scraper in scrapers:
         new_jobs = scraper.run(query=_SCRAPE_QUERY, location="Germany")
         total_new += len(new_jobs)
+
+    try:
+        check_waiting(cfg.paths.db_path)
+    except Exception:
+        log.exception("Checking the waiting postings failed")  # never fails the scrape
 
     log.info("Scrape phase complete: %d new jobs total", total_new)
     return total_new

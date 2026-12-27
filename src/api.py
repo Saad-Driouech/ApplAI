@@ -268,7 +268,7 @@ def dashboard():
         external_id = app.pop("external_id", "")
         app["form"] = forms.summary(cfg.paths.db_path, app["application_id"])
         # Only ApplAI's own documents can be uploaded; hand-prepared applications are applied to by hand
-        app["fillable"] = bool(app["generated_at"]) and (
+        app["fillable"] = bool(app["generated_at"]) and app["posting_state"] != "closed" and (
             app["form"] is not None or locate(app["source"], external_id, app["source_url"]) is not None)
     with db.get_conn(cfg.paths.db_path) as conn:
         active = [dict(r) for status in ("offer", "interviewing")

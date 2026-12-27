@@ -210,6 +210,11 @@ function germanText(level) {
     : `${level.charAt(0).toUpperCase()}${level.slice(1)} German required`;
 }
 
+const GONE = {
+  closed: 'Posting closed',
+  link_dead: 'Job board link expired: look for the job on the company\'s site',
+};
+
 function waitingCard(app) {
   const posted = age(app.posted_at), written = age(app.generated_at), verb = app.revised ? 'revised' : 'written';
   return `
@@ -220,15 +225,16 @@ function waitingCard(app) {
       </div>
       <p>${list(app.company, app.city || app.country)}</p>
       <p class="soft">${list(posted && `posted ${posted}`, written && `${verb} ${written}`, app.folder_path)}</p>
+      ${GONE[app.posting_state] ? `<span class="chip">${esc(GONE[app.posting_state])}</span>` : ''}
       ${app.german_level ? `<span class="chip">${esc(germanText(app.german_level))}</span>` : ''}
       ${app.score_reasoning ? `<p class="why">${esc(app.score_reasoning)}</p>` : ''}
       ${links(app, app.cv_path)}
       ${app.fillable ? formBlock(app) : ''}
       <div class="actions">
         ${app.fillable ? '<button class="main" data-fill>Fill & open</button>' : ''}
-        <button${app.fillable ? '' : ' class="main"'} data-decide="applied">Applied</button>
+        <button${app.fillable || app.posting_state === 'closed' ? '' : ' class="main"'} data-decide="applied">Applied</button>
         <button data-decide="rejected">Not for me</button>
-        <button data-decide="gone">Job gone</button>
+        <button${app.posting_state === 'closed' ? ' class="main"' : ''} data-decide="gone">Job gone</button>
       </div>
     </article>`;
 }
@@ -251,7 +257,8 @@ async function fillAndOpen(button) {
 
 function renderPage(data) {
   waiting = data.waiting;
-  const generated = waiting.filter(a => a.generated_at), byHand = waiting.filter(a => !a.generated_at);
+  const byHand = waiting.filter(a => !a.generated_at), gone = waiting.filter(a => a.generated_at && GONE[a.posting_state]);
+  const generated = waiting.filter(a => a.generated_at && !GONE[a.posting_state]);
   // Jobs that require fluent or C1+ German had to clear a higher score; they wait in their own group
   const open = generated.filter(a => !a.german_level), german = generated.filter(a => a.german_level);
 
@@ -268,6 +275,8 @@ function renderPage(data) {
     + (open.map(waitingCard).join('') || `<p class="soft">${german.length ? 'Nothing else to decide.' : 'Nothing to decide.'}</p>`)
     + (german.length ? `<details><summary>Require German (${german.length})</summary>${
         german.map(waitingCard).join('')}</details>` : '')
+    + (gone.length ? `<details><summary>Posting closed or link expired (${gone.length})</summary>${
+        gone.map(waitingCard).join('')}</details>` : '')
     + (byHand.length ? `<details><summary>Prepared by hand, not sent (${byHand.length})</summary>${
         byHand.map(waitingCard).join('')}</details>` : '');
 

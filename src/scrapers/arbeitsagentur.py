@@ -22,9 +22,14 @@ _BASE = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service"
 _SEARCH_URL = f"{_BASE}/pc/v6/jobs"
 _DETAIL_URL = f"{_BASE}/pc/v4/jobdetails/{{ref}}"
 _PUBLIC_URL = "https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}"
-_HEADERS = {"X-API-Key": "jobboerse-jobsuche", "Accept": "application/json"}
+HEADERS = {"X-API-Key": "jobboerse-jobsuche", "Accept": "application/json"}
 
 _COUNTRIES = {"DEUTSCHLAND": "DE", "SCHWEIZ": "CH", "NIEDERLANDE": "NL", "ÖSTERREICH": "AT"}
+
+
+def detail_url(ref: str) -> str:
+    """The posting's details; HTTP 404 once it is offline."""
+    return _DETAIL_URL.format(ref=base64.b64encode(ref.encode()).decode())
 
 
 class ArbeitsagenturScraper(BaseScraper):
@@ -77,7 +82,7 @@ class ArbeitsagenturScraper(BaseScraper):
                 "was": term, "angebotsart": 1, "zeitarbeit": "false", "pav": "false",
                 "veroeffentlichtseit": self._days, "size": self._page_size, "page": page,
             }
-            data = self._get(_SEARCH_URL, params=params, headers=_HEADERS).json()
+            data = self._get(_SEARCH_URL, params=params, headers=HEADERS).json()
             batch = data.get("ergebnisliste") or []
             items.extend(i for i in batch if i.get("referenznummer"))
             if len(batch) < self._page_size or len(items) >= int(data.get("maxErgebnisse") or 0):
@@ -85,8 +90,7 @@ class ArbeitsagenturScraper(BaseScraper):
         return items
 
     def _detail(self, ref: str) -> dict:
-        encoded = base64.b64encode(ref.encode()).decode()
-        return self._get(_DETAIL_URL.format(ref=encoded), headers=_HEADERS).json()
+        return self._get(detail_url(ref), headers=HEADERS).json()
 
     def _known(self, refs: list[str]) -> set[str]:
         with db.get_conn(self._db_path) as conn:
