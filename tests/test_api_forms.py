@@ -54,7 +54,7 @@ class TestContext:
     def test_unsupported_posting(self, client, cfg):  # noqa: F811
         app_id = waiting_application(cfg, "j2")
         body = client.get(f"/applications/{app_id}/form", headers=KEY).json()
-        assert body["fields"] == [] and "Greenhouse, Ashby, Lever and Personio" in body["unavailable"]
+        assert body["fields"] == [] and "Lever, Personio and Recruitee" in body["unavailable"]
 
     def test_missing_application(self, client):  # noqa: F811
         assert client.get("/applications/nope/form", headers=KEY).status_code == 404

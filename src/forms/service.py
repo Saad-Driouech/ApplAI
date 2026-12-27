@@ -18,8 +18,8 @@ from src.forms import answers as form_answers
 from src.forms.reader import Form, FormError, FormField, Posting, locate, read_form, resolve
 
 TOKEN_HOURS = 2
-UNSUPPORTED = ("ApplAI fills Greenhouse, Ashby, Lever and Personio forms only; this posting is on another site, "
-               "so apply by hand")
+UNSUPPORTED = ("ApplAI fills Greenhouse, Ashby, Lever, Personio and Recruitee forms only; this posting is on another "
+               "site, so apply by hand")
 
 
 class FormUnavailable(Exception):
@@ -90,7 +90,7 @@ def ensure_form(db_path: Path, application_id: str, *, refresh: bool = False,
         raise FormUnavailable(str(exc)) from exc
     with db.get_conn(db_path) as conn:
         db.save_form(conn, application_id, ats=posting.ats, slug=posting.slug, posting_id=posting.posting_id,
-                     apply_url=posting.apply_url, fields_json=json.dumps([asdict(f) for f in form.fields]),
+                     apply_url=form.apply_url, fields_json=json.dumps([asdict(f) for f in form.fields]),
                      compensation=form.compensation)
         return db.get_form(conn, application_id)
 

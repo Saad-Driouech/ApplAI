@@ -232,7 +232,7 @@ The dashboard is served over Tailscale only, with HTTPS on port 8443 (Caddy uses
 - An external port scan shows only 80 and 443, and SSH works only over the tailnet.
 - Sync works both ways. Editing the same file on both sides while one is offline leaves a `.sync-conflict` copy.
 - "Applied" in the dashboard files the documents on the server, and they appear on your computer.
-- **Fill & open** on an application with prepared answers fills its Greenhouse, Ashby, Lever or Personio form, on the computer and in Safari on the iPhone. After you submit, the panel says "Recorded as sent in ApplAI".
+- **Fill & open** on an application with prepared answers fills its Greenhouse, Ashby, Lever, Personio or Recruitee form, on the computer and in Safari on the iPhone. After you submit, the panel says "Recorded as sent in ApplAI".
 - With your computer off, the connector works from another device (for example the mobile app on a cellular network).
 - The connector still works after an hour, and after `docker compose ... restart mcp`.
 

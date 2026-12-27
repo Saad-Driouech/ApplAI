@@ -1,4 +1,4 @@
-"""Tests for src/forms: reading Greenhouse, Ashby, Lever and Personio forms, checking answers and the fill plan."""
+"""Tests for src/forms: finding and reading the forms of each ATS, checking answers and the fill plan."""
 import functools
 import json
 import socket
@@ -11,7 +11,7 @@ import src.database as db
 from src.forms import answers as fa
 from src.forms import service
 from src.forms.reader import (FormError, FormField, Posting, locate, parse_ashby, parse_greenhouse, parse_lever,
-                              parse_personio, read_form, resolve)
+                              parse_personio, parse_recruitee, read_form, resolve)
 from src.scrapers import single_url
 from tests.test_api_jobs import _insert, cfg  # noqa: F401  (cfg is a fixture)
 from tests.test_sent_and_dismissed import waiting_application
@@ -22,6 +22,7 @@ TACTO = Posting("ashby", "tacto", "6b175aec-f934-4e19-9c0a-3bbc6c3b4825")
 PIGMENT = Posting("lever", "pigment", "89f7a9d0-a339-4cb0-97a9-875694d1e762")
 NETLIGHT = Posting("lever", "netlight", "db1dae89-5298-47f4-9021-55af495ed747")
 PERSONIO = Posting("personio", "personio", "2919688")
+QUANTUM = Posting("recruitee", "career.quantum-systems.com", "senior-machine-learning-engineer-mfd-3")
 
 
 def _fixture(name):
@@ -49,6 +50,9 @@ class TestLocate:
         ("mcp", "x", f"https://jobs.lever.co/pigment/{PIGMENT.posting_id}/apply?lever-source=LinkedIn", PIGMENT),
         ("ats", "personio:personio:2919688", "https://personio.jobs.personio.de/job/2919688", PERSONIO),
         ("mcp", "x", "https://personio.jobs.personio.com/job/2919688?language=de&display=en", PERSONIO),
+        ("ats", "recruitee:quantumsystemsgmbh:2813734", f"https://{QUANTUM.slug}/o/{QUANTUM.posting_id}", QUANTUM),
+        ("", "", f"https://{QUANTUM.slug}/o/{QUANTUM.posting_id}?utm_source=arbeitnow.com&source=Arbeitnow", QUANTUM),
+        ("mcp", "x", "https://acme.recruitee.com/o/ai-engineer/c/new", Posting("recruitee", "acme.recruitee.com", "ai-engineer")),
     ])
     def test_found(self, source, external_id, url, expected):
         assert locate(source, external_id, url) == expected
@@ -66,6 +70,10 @@ class TestLocate:
         ("mcp", "x", "https://job-boards.greenhouse.io.evil.com/acme/jobs/123"),
         ("mcp", "x", "https://sumup.com/careers/positions/8712443002?gh_jid=8712443002"),
         ("manual", "x", ""),
+        ("ats", "recruitee:acme:123", ""),
+        ("mcp", "x", "https://10.0.0.5/o/ai-engineer"),
+        ("mcp", "x", "https://acme.recruitee.com:8443/o/ai-engineer"),
+        ("mcp", "x", "https://acme.recruitee.com/o/../admin"),
     ])
     def test_not_supported(self, source, external_id, url):
         assert locate(source, external_id, url) is None
@@ -212,6 +220,67 @@ class TestParse:
             parse_personio(PERSONIO, "<html><script>self.__next_f.push([1,\"0:{}\"])</script></html>")
 
 
+class TestRecruitee:
+    def _fields(self, name):
+        return _by_key(parse_recruitee(QUANTUM, _page(f"recruitee_{name}.html")))
+
+    def test_contact_details_and_questions(self):
+        fields = self._fields("quantum_systems")
+        q = "candidate.openQuestionAnswers."
+        assert {k: (f.type, f.required) for k, f in fields.items()} == {
+            "candidate.name": ("text", True), "candidate.email": ("email", True), "candidate.phone": ("phone", True),
+            "candidate.photo": ("unsupported", False), "candidate.cv": ("file", True),
+            "candidate.coverLetterFile": ("file", False),
+            f"{q}7714737.content": ("date", True), f"{q}7714738.content": ("number", True),
+            f"{q}7714739.flag": ("boolean", True), f"{q}7714740.flag": ("boolean", True),
+            f"{q}7714741.content": ("textarea", True), f"{q}7714742.file": ("file", False),
+            f"{q}7714743.content": ("select", False), f"{q}7714744.content": ("select", False),
+            f"{q}7714745.content": ("text", False), f"{q}7714746.flag": ("boolean", True),
+            "note.7714747": ("note", False), f"{q}7714748.multiContent": ("multiselect", False),
+        }
+        assert fields["candidate.name"].label == "Full name"
+        assert fields[f"{q}7714738.content"].description == "Digits only, in EUR."
+        assert fields[f"{q}7714743.content"].options == ["Yes", "No", "Do not want to answer"]
+
+    def test_locations_show_names_not_ids(self):
+        field = self._fields("mlr")["candidate.locations.value"]
+        assert (field.type, field.options) == ("multiselect", ["Berlin (Berlin, Berlin, Germany)",
+                                                               "Munich (Munich, Bayern, Germany)"])
+
+    def test_consent_boxes(self):
+        legal = self._fields("anywherenow")["candidate.openQuestionAnswers.7672101.flag"]
+        assert (legal.type, legal.required) == ("boolean", True)
+        assert legal.label.startswith("Consent By applying") and legal.label.endswith("…")
+        assert "after which it will be deleted" in legal.description
+        assert self._fields("intersnack")["candidate.agreements.1.consent"].label == "Privacy Policy (intersnack-it.com)"
+
+    def test_notes_and_video_questions(self):
+        fields = self._fields("tether")
+        assert "do not use AI tools" in fields["note.7106697"].label
+        video = fields["candidate.openQuestionAnswers.7106698.content"]
+        assert (video.type, video.label) == ("unsupported", "Why are you interested in working at Tether?")
+
+    def test_page_is_read_from_the_company_domain(self, web):
+        final = f"https://{QUANTUM.slug}/o/{QUANTUM.posting_id}/c/new"
+        web(lambda req: httpx.Response(200, text=_page("recruitee_quantum_systems.html")) if str(req.url) == final
+            else httpx.Response(302, headers={"location": final}))
+        form = read_form(QUANTUM)
+        assert form.apply_url == final and len(form.fields) == 18
+
+    def test_closed_or_not_recruitee(self, web):
+        web(lambda req: httpx.Response(404))
+        with pytest.raises(FormError, match="closed or no longer on Recruitee"):
+            read_form(QUANTUM)
+        web(lambda req: httpx.Response(200, text="<html>Our jobs</html>"))
+        with pytest.raises(FormError, match="closed or no longer on Recruitee"):
+            read_form(QUANTUM)
+
+    def test_private_addresses_are_refused(self, web):
+        web(lambda req: pytest.fail("requested"))
+        with pytest.raises(FormError, match="non-public"):
+            read_form(Posting("recruitee", "intranet.example.com", "x"))
+
+
 class TestReadForm:
     def _client(self, handler):
         return httpx.Client(transport=httpx.MockTransport(handler))
@@ -273,6 +342,19 @@ class TestAnswers:
         got = {k: a.value for k, a in fa.profile_defaults(personio, "Jane Doe", "j@x.de", "+49 1").items()}
         assert got == {"first_name": "Jane", "last_name": "Doe", "email": "j@x.de", "application.phone": "+49 1",
                        "documents.cv": "cv"}
+
+    def test_profile_defaults_on_recruitee(self):
+        fields = parse_recruitee(QUANTUM, _page("recruitee_quantum_systems.html")).fields
+        got = {k: a.value for k, a in fa.profile_defaults(fields, "Jane Doe", "j@x.de", "+49 1").items()}
+        assert got == {"candidate.name": "Jane Doe", "candidate.email": "j@x.de", "candidate.phone": "+49 1",
+                       "candidate.cv": "cv", "candidate.coverLetterFile": "cover_letter"}
+
+    def test_notes_take_no_answer_and_are_not_filled(self):
+        note = _field("note.1", "Please do not use AI tools", type="note")
+        with pytest.raises(fa.AnswerError):
+            fa.validate([note], [{"key": "note.1", "value": "OK"}])
+        assert fa.plan([note], {}) == {"fill": [], "left_empty": [], "missing": [], "by_hand": []}
+        assert "not to use AI" in fa.FORM_RULES
 
     @pytest.mark.parametrize("field,value,expected", [
         (_field(type="select", options=["Yes, I’m willing to relocate", "No"]), "yes, i’m  willing to relocate",
@@ -378,7 +460,7 @@ class TestService:
 
     def test_unsupported_posting(self, cfg):  # noqa: F811
         app_id = waiting_application(cfg, "j2")
-        with pytest.raises(service.FormUnavailable, match="Greenhouse, Ashby, Lever and Personio"):
+        with pytest.raises(service.FormUnavailable, match="Lever, Personio and Recruitee"):
             service.ensure_form(cfg.paths.db_path, app_id, read=self._read)
 
     def test_answers_are_replaced_only_with_revise(self, cfg, monkeypatch):  # noqa: F811

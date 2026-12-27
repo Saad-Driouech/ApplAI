@@ -2,8 +2,8 @@
 Read a job's application form from its ATS's public pages, so Claude can answer it before the user opens it.
 
 Only reads: Greenhouse's job board API, the GraphQL query Ashby's own job page sends, and the hosted
-application pages of Lever and Personio. Nothing is filled or sent from here; the user's browser fills
-the form and the user submits it.
+application pages of Lever, Personio and Recruitee. Nothing is filled or sent from here; the user's
+browser fills the form and the user submits it.
 """
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ from bs4 import BeautifulSoup, Tag
 from src.scrapers.ats import valid_slug
 from src.scrapers.single_url import JobFetchError, PageGone, download
 
-SUPPORTED_ATS = ("greenhouse", "ashby", "lever", "personio")
+# "note" is text the company shows between the questions, not a field
 FIELD_TYPES = ("text", "textarea", "email", "phone", "date", "number", "file", "select", "multiselect",
-               "boolean", "location", "unsupported")
+               "boolean", "location", "unsupported", "note")
 
 _USER_AGENT = "Mozilla/5.0 (compatible; ApplAI/1.1)"
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -37,7 +37,11 @@ _URL_PATTERNS = (
 _LEVER_EU_HOST = "jobs.eu.lever.co"
 _GREENHOUSE_HOST = re.compile(r"^(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io$")
 _ARBEITNOW_JOB = re.compile(r"^(https://www\.arbeitnow\.(?:com|nl|co\.uk|ch|fr)/jobs/companies/[^/?#]+/[^/?#]+)/?(?:[?#]|$)")
-_MAX_PAGE_BYTES = 8 * 1024 * 1024  # career sites inline their styles and translations
+# Recruitee serves career sites on {company}.recruitee.com and on the company's own domain
+_RECRUITEE_OFFER = re.compile(r"^https://((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/o/([a-z0-9][a-z0-9-]{0,200})(?:/c/new)?/?(?:[?#]|$)")
+_RECRUITEE_FORM = '<form id="offer-application-form"'
+_LABEL_CHARS = 200
+_MAX_PAGE_BYTES =8 * 1024 * 1024  # career sites inline their styles and translations
 
 _ASHBY_QUERY = """
 query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
@@ -77,7 +81,7 @@ class FormError(Exception):
 @dataclass(frozen=True)
 class Posting:
     ats: str
-    slug: str
+    slug: str  # the board; on Recruitee the career site's host
     posting_id: str
     eu: bool = False  # Lever boards on its EU instance
 
@@ -92,6 +96,8 @@ class Posting:
         if self.ats == "personio":
             # In English, so the page shows the labels and options the form was read with
             return f"https://{self.slug}.jobs.personio.de/job/{self.posting_id}/apply?language=en"
+        if self.ats == "recruitee":
+            return f"https://{self.slug}/o/{self.posting_id}/c/new"
         return f"https://jobs.ashbyhq.com/{self.slug}/{self.posting_id}/application"
 
 
@@ -110,10 +116,14 @@ class Form:
     posting: Posting
     fields: list[FormField]
     compensation: str = ""
+    apply_url: str = ""  # where the form was found, when that is not the posting's own address
+
+    def __post_init__(self) -> None:
+        self.apply_url = self.apply_url or self.posting.apply_url
 
 
 def _valid(ats: str, slug: str, posting_id: str, eu: bool = False) -> Optional[Posting]:
-    if ats in SUPPORTED_ATS and valid_slug(ats, slug) and _POSTING_ID[ats].match(posting_id):
+    if ats in _POSTING_ID and valid_slug(ats, slug) and _POSTING_ID[ats].match(posting_id):
         return Posting(ats, slug, posting_id, eu=eu and ats == "lever")
     return None
 
@@ -133,6 +143,8 @@ def locate(source: str, external_id: str, source_url: str) -> Optional[Posting]:
     if _GREENHOUSE_HOST.match(parts.netloc) and parts.path.endswith("/job_app"):
         query = parse_qs(parts.query)
         return _valid("greenhouse", (query.get("for") or [""])[0], (query.get("token") or [""])[0])
+    if match := _RECRUITEE_OFFER.match(url):
+        return Posting("recruitee", match.group(1).lower(), match.group(2))
     return None
 
 
@@ -329,6 +341,75 @@ def parse_personio(posting: Posting, page: str) -> Form:
     return Form(posting, fields)
 
 
+def _recruitee_key(el: Tag) -> str:
+    """The input's name; video questions only have it in their id."""
+    match = re.match(r"input-(candidate\..+?)-radix", el.get("id") or "")
+    return el.get("name") or (match.group(1) if match else "")
+
+
+def _recruitee_kind(el: Tag, key: str) -> str:
+    if key == "candidate.photo" or not el.get("name"):
+        return "unsupported"
+    if el.name in ("select", "textarea"):
+        return el.name
+    kind = el.get("type") or "text"
+    if kind in ("radio", "checkbox"):
+        if key.endswith((".flag", ".consent")):
+            return "boolean"
+        return "select" if kind == "radio" else "multiselect"
+    return {"tel": "phone"}.get(kind, kind if kind in ("text", "email", "date", "number", "file") else "unsupported")
+
+
+def _recruitee_label(form: Tag, el: Tag) -> str:
+    if el.get("type") == "checkbox" and _recruitee_kind(el, _recruitee_key(el)) == "boolean":
+        node = el.find_next_sibling("div")  # a consent box: its text follows it
+    elif el.get("type") in ("radio", "checkbox"):
+        fieldset = el.find_parent("fieldset")
+        node = fieldset.find("legend") if fieldset else None
+    else:
+        node = form.find("label", attrs={"for": el.get("id")})
+    text = _label(node.get_text(" ").replace("\ufeff", "")) if node else ""
+    return re.sub(r"\s*\*$", "", text)
+
+
+def _recruitee_fields(form: Tag) -> list[FormField]:
+    fields, seen = [], set()
+    for el in form.find_all(["input", "select", "textarea"]):
+        key = _recruitee_key(el)
+        if el.get("type") == "hidden":
+            # Every question starts with its hidden id; one without inputs is text from the company
+            if key.endswith(".openQuestionId") and len(el.parent.find_all(["input", "select", "textarea"])) == 1:
+                fields.append(FormField(key=f"note.{el.get('value')}", label=_label(el.parent.get_text(" ")),
+                                        type="note", required=False))
+            continue
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        kind, text = _recruitee_kind(el, key), _recruitee_label(form, el)
+        label = text if len(text) <= _LABEL_CHARS else text[:_LABEL_CHARS].rstrip() + "…"
+        description = text if label != text else ""
+        options = []
+        if kind == "select" and el.name == "select":
+            options = [_label(o.get_text(" ")) for o in el.find_all("option") if o.get("value")]
+        elif kind in ("select", "multiselect"):
+            options = [_label(o.get_text(" ")) for n in form.find_all("input", attrs={"name": key})
+                       if (o := form.find("label", attrs={"for": n.get("id")}))]
+        elif kind == "number":
+            unit = _label(el.parent.get_text(" "))
+            description = f"Digits only, in {unit}." if unit else "Digits only."
+        fields.append(FormField(key=key, label=label or key, type=kind, required=el.has_attr("required"),
+                                options=options, description=description))
+    return fields
+
+
+def parse_recruitee(posting: Posting, page: str, url: str = "") -> Form:
+    start = page.find(_RECRUITEE_FORM)
+    if start < 0:
+        raise FormError("The posting is closed or no longer on Recruitee")
+    form = BeautifulSoup(page[start:page.find("</form>", start)], "html.parser").form
+    return Form(posting, _recruitee_fields(form), apply_url=url)
+
+
 def parse_greenhouse(posting: Posting, data: dict[str, Any]) -> Form:
     return Form(posting, _greenhouse_fields(data))
 
@@ -343,6 +424,9 @@ def parse_ashby(posting: Posting, data: dict[str, Any]) -> Form:
 
 def read_form(posting: Posting, client: Optional[httpx.Client] = None) -> Form:
     """The posting's questions as the hosted form shows them. Raises FormError."""
+    if posting.ats == "recruitee":
+        url, page = _fetch_page(posting.apply_url, "Recruitee")  # may be a company's own domain
+        return parse_recruitee(posting, page, url)
     own = client is None
     client = client or httpx.Client(headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
                                     timeout=15.0, follow_redirects=True)

@@ -299,14 +299,15 @@ class StatusResult(_ApiModel):
 
 
 FormFieldType = Literal["text", "textarea", "email", "phone", "date", "number", "file", "select", "multiselect",
-                        "boolean", "location", "unsupported"]
+                        "boolean", "location", "unsupported", "note"]
 AnswerValue = Union[str, list[str]]
 
 
 class FormField(_ApiModel):
     key: str = Field(description="Use it as the answer's key")
     label: str
-    type: FormFieldType = Field(description="location and unsupported fields are left for the user")
+    type: FormFieldType = Field(description="location and unsupported fields are left for the user; note is text "
+                                            "the company shows, without an answer")
     required: bool
     options: list[str] = Field(default_factory=list, description="select and multiselect: the only allowed values")
     description: str = ""

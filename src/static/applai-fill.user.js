@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ApplAI form filler
 // @namespace    applai
-// @version      1.1.0
-// @description  Fills Ashby, Greenhouse, Lever and Personio application forms with the answers ApplAI prepared. You check and submit.
+// @version      1.2.0
+// @description  Fills Ashby, Greenhouse, Lever, Personio and Recruitee application forms with the answers ApplAI prepared. You check and submit.
 // @match        https://jobs.ashbyhq.com/*
 // @match        https://job-boards.greenhouse.io/*
 // @match        https://boards.greenhouse.io/*
@@ -10,6 +10,8 @@
 // @match        https://jobs.eu.lever.co/*
 // @match        https://*.jobs.personio.de/*
 // @match        https://*.jobs.personio.com/*
+// @match        https://*.recruitee.com/*
+// @match        https://*/o/*/c/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
 // @connect      __APPLAI_HOST__
@@ -21,12 +23,13 @@
 
 // Runs only on a form opened with "Fill & open" in the ApplAI dashboard. It never clicks Submit: after the user
 // submits, it watches for the confirmation and tells ApplAI, which records the application as sent.
+// Recruitee serves forms on companies' own domains, hence the /o/*/c/* match; without a link's token nothing runs.
 (function () {
   "use strict";
   const BASE = "__APPLAI_BASE__";
   const STORE = "applai-fill";
   const SUBMIT_WINDOW_MS = 10 * 60 * 1000;
-  const SUCCESS = /thank you for (applying|your application)|application (has been |was )?(successfully )?(submitted|received)|successfully submitted|we('ve| have) received your application/i;
+  const SUCCESS = /thank you for (applying|your application)|application (has been |was )?(successfully )?(submitted|received)|successfully submitted|we('ve| have) received your application|bewerbung wurde (erfolgreich )?(eingesendet|gesendet|übermittelt)/i;
 
   // ── The link's token: read it before the page's scripts run, then remove it from the address ──
   const here = location.pathname + location.search;
@@ -120,7 +123,7 @@
     return clean(el.selectedOptions[0]?.textContent) === text || "selection not kept";
   }
   // What a checkbox or radio button shows next to it
-  const choiceText = (input) => clean(input.closest("label")?.textContent) || input.value;
+  const choiceText = (input) => clean((input.closest("label") || input.labels?.[0])?.textContent) || input.value;
   function check(input, on) {
     if (input.checked !== on) input.click();
     return input.checked === on || "not ticked";
@@ -320,10 +323,48 @@
     },
   };
 
+  // Recruitee: a React form on the company's career site; the inputs keep their names, their ids are generated
+  const recruitee = {
+    form: () => document.getElementById("offer-application-form"),
+    ready() { return this.form(); },
+    // The server sends the form before its scripts run, and values set until then are lost. The page adds the
+    // captcha once they do.
+    settled() { return this.form()?.querySelector("[id^='input-captchaToken'] > *"); },
+    // A message replaces the form
+    confirmed() { return !this.form() && SUCCESS.test(bodyText()); },
+    // The button only says "Send", in the site's language
+    submits: (button) => !!button.closest("#offer-application-form") && button.type === "submit",
+    inputs(key) {
+      return [...this.form().querySelectorAll(key ? `[name="${CSS.escape(key)}"]` : "[name^='candidate.']")]
+        .filter((n) => n.type !== "hidden");
+    },
+    pageKeys() { return [...new Set(this.inputs().map((n) => n.name))]; },
+    async fill(e, file) {
+      const els = this.inputs(e.key);
+      const el = els[0];
+      if (!el) return "not found on the page";
+      if (e.type === "file") {
+        attach(el, file);
+        return (await waitFor(() => this.form()?.textContent.includes(file.name), 15000)) ? true : "upload not shown";
+      }
+      if (e.type === "multiselect") return tickAll(els, e.value);
+      if (e.type === "boolean" && el.type === "checkbox") return check(el, e.value === "Yes");
+      if (e.type === "select" && el.tagName === "SELECT") return setSelect(el, e.value);
+      if (e.type === "select" || e.type === "boolean") {
+        const radio = els.find((n) => (e.type === "boolean" ? n.value === String(e.value === "Yes") : choiceText(n) === e.value));
+        return radio ? check(radio, true) : `option "${e.value}" not found`;
+      }
+      setValue(el, e.value);
+      await sleep(200);
+      return sameValue(e, el.value) || `the page shows "${el.value}"`;
+    },
+  };
+
   const adapter = location.host === "jobs.ashbyhq.com" ? ashby
     : /^jobs(\.eu)?\.lever\.co$/.test(location.host) ? lever
     : /\.jobs\.personio\.(de|com)$/.test(location.host) ? personio
-    : greenhouse;
+    : /\.greenhouse\.io$/.test(location.host) ? greenhouse
+    : recruitee;
 
   // ── Filling ──
   async function fill() {
@@ -337,6 +378,9 @@
     }
     panel(`ApplAI · ${data.title} at ${data.company}`);
     if (!(await waitFor(() => adapter.ready()))) { line("The form did not appear on this page.", "err"); return; }
+    if (adapter.settled && !(await waitFor(() => adapter.settled()))) {
+      line("The page was slow to load, so check that every value stayed.", "warn");
+    }
     await sleep(800);
 
     const files = {};
@@ -383,7 +427,7 @@
   // ── After the user submits: report the confirmation once ──
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest("button, input[type=submit]");
-    if (button && /submit|send application/i.test(`${button.textContent || ""} ${button.value || ""}`)) {
+    if (button && (adapter.submits?.(button) || /submit|send application/i.test(`${button.textContent || ""} ${button.value || ""}`))) {
       sessionStorage.setItem(STORE + ":submit-clicked", String(Date.now()));
       watchConfirmation();
     }
