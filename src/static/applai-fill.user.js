@@ -104,9 +104,16 @@
     el.dispatchEvent(new MouseEvent("click", { ...o, buttons: 0 }));
   }
   async function pickOption(input, value) {
+    const offered = () => [...document.querySelectorAll("[role=option]")]
+      .filter((n) => n.getBoundingClientRect().height > 0).find((n) => clean(n.textContent) === value);
     press(input);
-    const option = await waitFor(() => [...document.querySelectorAll("[role=option]")]
-      .filter((n) => n.getBoundingClientRect().height > 0).find((n) => clean(n.textContent) === value), 4000);
+    let option = await waitFor(offered, 3000);
+    if (!option && input.tagName === "INPUT") {
+      // Long lists show only a part until something is typed
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      option = await waitFor(offered, 3000);
+    }
     if (!option) return "option not offered on the page";
     option.click();
     await sleep(400);

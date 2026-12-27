@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -467,10 +468,17 @@ def _read_join(posting: Posting, client: httpx.Client) -> Form:
         raise FormError("JOIN's application page could not be read")
     variables = {"input": {"jobId": int(ids.group(1)), "companyId": int(ids.group(2)),
                            "paginationPage": {"page": 1, "pageSize": 100}}}
-    resp = client.post("https://join.com/candidate-api/graphql", params={"operationName": "JobScreeningQuestions"},
-                       json={"operationName": "JobScreeningQuestions", "query": _JOIN_QUERY, "variables": variables})
-    resp.raise_for_status()
-    return parse_join(posting, page, resp.json())
+    data: dict[str, Any] = {}
+    for attempt in range(2):  # now and then it answers without data
+        if attempt:
+            time.sleep(1)
+        resp = client.post("https://join.com/candidate-api/graphql", params={"operationName": "JobScreeningQuestions"},
+                           json={"operationName": "JobScreeningQuestions", "query": _JOIN_QUERY, "variables": variables})
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("data"):
+            break
+    return parse_join(posting, page, data)
 
 
 def parse_greenhouse(posting: Posting, data: dict[str, Any]) -> Form:

@@ -321,6 +321,13 @@ class TestJoin:
         got = {k: a.value for k, a in fa.profile_defaults(form.fields, "Jane Doe", "j@x.de", "1").items()}
         assert got == {"cv": "cv", "coverLetter": "cover_letter"}
 
+    def test_an_answer_without_data_is_asked_again(self, web, monkeypatch):
+        web(lambda req: httpx.Response(200, text=JOIN_PAGE))
+        monkeypatch.setattr("src.forms.reader.time.sleep", lambda s: None)
+        replies = [{"data": None}, _fixture("join_smarobix.json")]
+        client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=replies.pop(0))))
+        assert len(read_form(SMAROBIX, client).fields) == 8 and not replies
+
     def test_types_the_filler_cannot_set(self):
         questions = [{"question": "Q", "options": None, "type": t, "position": i, "isRequired": False, "questionClass": None}
                      for i, t in enumerate(("DATE", "FILE", "BOOLEAN", "TEXT", "NEW_KIND"), 1)]
