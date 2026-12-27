@@ -62,7 +62,7 @@ fragment Form on FormRender {
 """
 _ASHBY_TYPES = {"String": "text", "Email": "email", "Phone": "phone", "LongText": "textarea", "File": "file",
                 "Date": "date", "Boolean": "boolean", "ValueSelect": "select", "MultiValueSelect": "multiselect",
-                "Number": "number", "Location": "location"}
+                "Number": "number", "Location": "location", "Url": "text"}
 _GREENHOUSE_TYPES = {"input_text": "text", "textarea": "textarea", "input_file": "file",
                      "multi_value_single_select": "select", "multi_value_multi_select": "multiselect"}
 # Personio's money and duration fields are an amount box plus unit dropdowns; the filler picks EUR per year
@@ -76,6 +76,13 @@ _NEXT_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
 
 class FormError(Exception):
     """The form can't be read: an unsupported ATS, a closed posting or an ATS that failed."""
+
+
+class PostingClosed(FormError):
+    """The posting is no longer on its site."""
+
+    def __init__(self, site: str):
+        super().__init__(f"The posting is closed or no longer on {site}")
 
 
 @dataclass(frozen=True)
@@ -153,7 +160,7 @@ def _fetch_page(url: str, site: str) -> tuple[str, str]:
     try:
         return download(url, _MAX_PAGE_BYTES)
     except PageGone as exc:
-        raise FormError(f"The posting is closed or no longer on {site}") from exc
+        raise PostingClosed(site) from exc
     except (JobFetchError, httpx.HTTPError) as exc:
         raise FormError(f"{site} did not answer: {exc or type(exc).__name__}") from exc
 
@@ -167,7 +174,7 @@ def resolve(source: str, source_url: str) -> Optional[str]:
     parts = urlsplit(url)
     # Greenhouse sends closed postings to the company's board
     if _GREENHOUSE_HOST.match(parts.netloc) and "error" in parse_qs(parts.query):
-        raise FormError("The posting is closed or no longer on Greenhouse")
+        raise PostingClosed("Greenhouse")
     return url
 
 
@@ -298,7 +305,7 @@ def _lever_fields(form: Tag) -> list[FormField]:
 def parse_lever(posting: Posting, page: str) -> Form:
     form = BeautifulSoup(page, "html.parser").find("form", id="application-form")
     if form is None:
-        raise FormError("The posting is closed or no longer on Lever")
+        raise PostingClosed("Lever")
     return Form(posting, _lever_fields(form))
 
 
@@ -318,7 +325,7 @@ def _personio_form(page: str) -> Optional[dict[str, Any]]:
 def parse_personio(posting: Posting, page: str) -> Form:
     form = _personio_form(page)
     if form is None:
-        raise FormError("The posting is closed or no longer on Personio")
+        raise PostingClosed("Personio")
     fields = []
     for spec in sorted(form.get("fields") or [], key=lambda s: s.get("sortOrder") or 0):
         key, kind = spec.get("name") or "", spec.get("type")
@@ -405,7 +412,7 @@ def _recruitee_fields(form: Tag) -> list[FormField]:
 def parse_recruitee(posting: Posting, page: str, url: str = "") -> Form:
     start = page.find(_RECRUITEE_FORM)
     if start < 0:
-        raise FormError("The posting is closed or no longer on Recruitee")
+        raise PostingClosed("Recruitee")
     form = BeautifulSoup(page[start:page.find("</form>", start)], "html.parser").form
     return Form(posting, _recruitee_fields(form), apply_url=url)
 
@@ -417,7 +424,7 @@ def parse_greenhouse(posting: Posting, data: dict[str, Any]) -> Form:
 def parse_ashby(posting: Posting, data: dict[str, Any]) -> Form:
     job = (data.get("data") or {}).get("jobPosting")
     if not job:
-        raise FormError("The posting is closed or no longer on Ashby")
+        raise PostingClosed("Ashby")
     compensation = job.get("scrapeableCompensationSalarySummary") or job.get("compensationTierSummary") or ""
     return Form(posting, _ashby_fields(job), compensation=_label(compensation))
 
@@ -435,13 +442,13 @@ def read_form(posting: Posting, client: Optional[httpx.Client] = None) -> Form:
             resp = client.get(f"https://boards-api.greenhouse.io/v1/boards/{posting.slug}/jobs/{posting.posting_id}",
                               params={"questions": "true"})
             if resp.status_code == 404:
-                raise FormError("The posting is closed or no longer on Greenhouse")
+                raise PostingClosed("Greenhouse")
             resp.raise_for_status()
             return parse_greenhouse(posting, resp.json())
         if posting.ats in ("lever", "personio"):
             resp = client.get(posting.apply_url, headers={"Accept": "text/html"})
             if resp.status_code == 404:
-                raise FormError(f"The posting is closed or no longer on {posting.ats.capitalize()}")
+                raise PostingClosed(posting.ats.capitalize())
             resp.raise_for_status()
             parse = parse_lever if posting.ats == "lever" else parse_personio
             return parse(posting, resp.text)

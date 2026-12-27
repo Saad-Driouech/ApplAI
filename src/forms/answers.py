@@ -28,6 +28,10 @@ _SENSITIVE = re.compile(
     re.IGNORECASE,
 )
 
+# Some companies relabel the ATS's full-name field and ask for the last name separately, so the label decides
+_FIRST_NAME = re.compile(r"^(?:(?:legal |preferred )?(?:first|given) name|vorname)$", re.IGNORECASE)
+_LAST_NAME = re.compile(r"^(?:(?:legal )?(?:last|family) name|surname|nachname)$", re.IGNORECASE)
+
 FORM_RULES = """\
 Answer every question of the form, as the candidate would, using only facts from the profile.
 - Each answer is {key, value, policy, reasoning, sources}. Leave value empty when the profile does not
@@ -89,7 +93,11 @@ def profile_defaults(fields: Iterable[FormField], name: str, email: str, phone: 
     defaults = {}
     for f in fields:
         value = by_key.get(f.key)
-        if value is None and f.type == "email":
+        if f.type == "text" and _FIRST_NAME.match(f.label):
+            value = first
+        elif f.type == "text" and _LAST_NAME.match(f.label):
+            value = last
+        elif value is None and f.type == "email":
             value = email
         elif value is None and f.type == "phone":
             value = phone

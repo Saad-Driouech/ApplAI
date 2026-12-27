@@ -170,6 +170,13 @@ class TestParse:
         consent = fields["_systemfield_data_consent_ack"]
         assert consent.options == ["I agree", "No, I do not agree"] and "contact you" in consent.description
 
+    def test_ashby_link_fields_are_text(self):
+        field = {"path": "k", "type": "Url", "title": "LinkedIn\u00a0", "selectableValues": None}
+        data = {"data": {"jobPosting": {"applicationForm": {"sections": [
+            {"fieldEntries": [{"isRequired": True, "field": field}]}]}}}}
+        [f] = parse_ashby(TACTO, data).fields
+        assert (f.type, f.label, f.required) == ("text", "LinkedIn", True)
+
     def test_ashby_closed_posting(self):
         with pytest.raises(FormError):
             parse_ashby(TACTO, {"data": {"jobPosting": None}})
@@ -348,6 +355,14 @@ class TestAnswers:
         got = {k: a.value for k, a in fa.profile_defaults(fields, "Jane Doe", "j@x.de", "+49 1").items()}
         assert got == {"candidate.name": "Jane Doe", "candidate.email": "j@x.de", "candidate.phone": "+49 1",
                        "candidate.cv": "cv", "candidate.coverLetterFile": "cover_letter"}
+
+    def test_labels_decide_between_first_last_and_full_name(self):
+        fields = [_field("_systemfield_name", "First Name"), _field("a1", "Last Name"), _field("a2", "Nachname"),
+                  _field("a3", "Legal First Name"), _field("a4", "Name of your university")]
+        got = {k: a.value for k, a in fa.profile_defaults(fields, "Jane van Doe", "j@x.de", "").items()}
+        assert got == {"_systemfield_name": "Jane", "a1": "van Doe", "a2": "van Doe", "a3": "Jane"}
+        full = fa.profile_defaults([_field("_systemfield_name", "Full Name")], "Jane van Doe", "", "")
+        assert full["_systemfield_name"].value == "Jane van Doe"
 
     def test_notes_take_no_answer_and_are_not_filled(self):
         note = _field("note.1", "Please do not use AI tools", type="note")
