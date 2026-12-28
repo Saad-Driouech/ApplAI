@@ -55,6 +55,14 @@ def test_duplicates_are_reported_not_inserted(client, cfg):
     assert out["results"][2]["existing_job_id"] == out["results"][1]["job_id"]
 
 
+def test_copy_skipped_for_its_location_is_not_a_duplicate(client, cfg):
+    with db.get_conn(cfg.paths.db_path) as conn:
+        db.upsert_job(conn, {"id": "s1", "external_id": "e1", "source": "ats", "title": "AI Engineer",
+                             "company": "Acme", "country": "XX", "source_url": "https://x", "description": JD})
+    assert prefilter_new_jobs(cfg.paths.db_path, TARGETS)[0] == 1
+    assert _ingest(client, _job())["inserted"] == 1
+
+
 @pytest.mark.parametrize("overrides,reason", [
     ({"country": "US"}, "location"),
     ({"title": "Lead AI Engineer"}, "working-student or above-senior"),

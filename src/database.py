@@ -23,6 +23,7 @@ from typing import Any, Generator, Optional
 
 from src.logger import get_logger
 from src.matching.language import german_requirement
+from src.scrapers.location import OUTSIDE_TARGETS
 
 log = get_logger(__name__)
 
@@ -446,6 +447,7 @@ def upsert_job(conn: sqlite3.Connection, job: dict[str, Any]) -> bool:
     Cross-source deduplication: if a job with the same normalized company+title
     already exists from any other source, this record is inserted as
     status='skipped' / skip_reason='duplicate' so it is never scored again.
+    Copies located outside the target countries don't count (see find_by_dedup_key).
 
     The caller must have sanitized `job` through sanitize.sanitize_job() first.
     """
@@ -459,19 +461,8 @@ def upsert_job(conn: sqlite3.Connection, job: dict[str, Any]) -> bool:
     job["dedup_key"] = dedup_key
     job["german_level"] = _german_level(job.get("title"), job.get("description"))
 
-    # Check for a cross-source duplicate: same company+title, different record,
-    # not itself a duplicate (to avoid chaining).
-    existing = conn.execute(
-        """
-        SELECT id FROM jobs
-        WHERE dedup_key = ?
-          AND id != ?
-          AND (skip_reason IS NULL OR skip_reason != 'duplicate')
-        LIMIT 1
-        """,
-        (dedup_key, job["id"]),
-    ).fetchone()
-
+    originals = find_by_dedup_key(conn, job.get("company", ""), job.get("title", ""), country=job.get("country"))
+    existing = next((o for o in originals if o["id"] != job["id"]), None)
     if existing:
         # Insert as a skipped duplicate so the audit trail is preserved
         cursor = conn.execute(
@@ -667,18 +658,26 @@ def get_job_summary(conn: sqlite3.Connection, job_id: str) -> Optional[sqlite3.R
     return conn.execute(sql, (job_id,)).fetchone()
 
 
-def find_by_dedup_key(conn: sqlite3.Connection, company: str, title: str) -> list[sqlite3.Row]:
-    """Original (non-duplicate) jobs whose normalized company+title matches."""
-    # Interpolates module constants only; the key is a bound parameter
+def find_by_dedup_key(
+    conn: sqlite3.Connection, company: str, title: str, country: Optional[str] = None,
+) -> list[sqlite3.Row]:
+    """
+    Original (non-duplicate) jobs whose normalized company+title matches. With the *country* of a job
+    in reach, copies that are or will be skipped for their location are left out: they never get scored,
+    so they must not block it.
+    """
+    in_reach = country is not None and country != OUTSIDE_TARGETS
+    # Interpolates module constants only; the values are bound parameters
     sql = f"""
         SELECT {_JOB_LIST_COLUMNS}
         FROM jobs j
         LEFT JOIN applications a ON a.id = ({_LATEST_APPLICATION})
         WHERE j.dedup_key = ?
           AND (j.skip_reason IS NULL OR j.skip_reason != 'duplicate')
+          AND NOT (? AND (COALESCE(j.skip_reason, '') = 'location' OR (j.status = 'new' AND j.country = ?)))
         ORDER BY j.scraped_at DESC
     """  # nosec B608
-    return conn.execute(sql, (_compute_dedup_key(company, title),)).fetchall()
+    return conn.execute(sql, (_compute_dedup_key(company, title), in_reach, OUTSIDE_TARGETS)).fetchall()
 
 
 def expire_stale_jobs(conn: sqlite3.Connection, max_age_days: int) -> int:

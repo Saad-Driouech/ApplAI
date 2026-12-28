@@ -188,6 +188,26 @@ class TestCrossSourceDedup:
         result = upsert_job(conn, job2)
         assert result is True
 
+    @pytest.mark.parametrize("prefiltered", [False, True])
+    def test_copy_outside_the_target_countries_does_not_block(self, prefiltered):
+        conn, _ = _db()
+        abroad = {**_sample_job(ext_id="nyc"), "city": "New York", "country": "XX"}
+        assert upsert_job(conn, abroad) is True
+        if prefiltered:
+            update_score(conn, abroad["id"], 0.0, "Auto-skipped", "skipped", skip_reason="location")
+
+        assert upsert_job(conn, {**abroad, **_sample_job(ext_id="berlin")}) is True
+        # Further copies, at home or abroad, are duplicates again
+        assert upsert_job(conn, _sample_job(source="arbeitnow", ext_id="berlin2")) is False
+        assert upsert_job(conn, {**abroad, "id": "p", "external_id": "paris"}) is False
+
+    def test_copy_abroad_that_was_queued_still_blocks(self):
+        conn, _ = _db()
+        abroad = {**_sample_job(ext_id="nyc"), "country": "XX"}
+        upsert_job(conn, abroad)
+        update_score(conn, abroad["id"], 8.0, "Good", "queued")
+        assert upsert_job(conn, _sample_job(ext_id="berlin")) is False
+
 
 class TestExpireStaleJobs:
     def test_expires_old_new_and_queued_only(self):

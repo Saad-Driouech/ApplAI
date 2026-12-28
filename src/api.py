@@ -465,7 +465,7 @@ def _queue_existing(cfg, job_id: str, claude_score: Optional[ScoreResult] = None
 
 
 def _reject_existing(conn, job: dict) -> None:
-    originals = db.find_by_dedup_key(conn, job["company"], job["title"])
+    originals = db.find_by_dedup_key(conn, job["company"], job["title"], country=job["country"])
     if originals or db.job_exists(conn, MCP_SOURCE, job["external_id"]):
         raise HTTPException(status_code=409, detail={
             "message": "This job already exists; pass its job_id to generate for it",
@@ -524,7 +524,7 @@ def _ingest_one(cfg, index: int, item: IngestItem, skip_linkedin: bool) -> Inges
 
     job.update(id=_job_id(MCP_SOURCE, job["external_id"]), source=MCP_SOURCE)
     with db.get_conn(cfg.paths.db_path) as conn:
-        originals = db.find_by_dedup_key(conn, job["company"], job["title"])
+        originals = db.find_by_dedup_key(conn, job["company"], job["title"], country=job["country"])
         if originals or db.job_exists(conn, MCP_SOURCE, job["external_id"]):
             return outcome.model_copy(update={"status": "duplicate",
                                               "existing_job_id": originals[0]["id"] if originals else job["id"]})
