@@ -37,8 +37,12 @@ class ArbeitsagenturScraper(BaseScraper):
     base_url = "https://www.arbeitsagentur.de"
     request_delay = 1.0
 
-    def __init__(self, db_path, max_pages: int = 3, page_size: int = 100, days: int = 7, **kwargs):
+    def __init__(
+        self, db_path, max_pages: int = 3, page_size: int = 100, days: int = 7,
+        extra_terms: tuple[str, ...] = (), **kwargs,
+    ):
         super().__init__(db_path, **kwargs)
+        self._extra_terms = extra_terms
         self._max_pages = max_pages
         self._page_size = page_size
         self._days = days
@@ -47,7 +51,7 @@ class ArbeitsagenturScraper(BaseScraper):
         # `location` is ignored: the search covers all of Germany
         hits: dict[str, dict] = {}
         errors = []
-        terms = [t.strip() for t in query.split(" OR ") if t.strip()]
+        terms = [t.strip() for t in query.split(" OR ") if t.strip()] + list(self._extra_terms)
         for term in terms:
             try:
                 for item in self._search(term):

@@ -55,6 +55,11 @@ SEARCH_TERMS = (
 )
 # Scrapers with keyword search split this on " OR "
 _SCRAPE_QUERY = " OR ".join(SEARCH_TERMS)
+# Searched on Arbeitsagentur too: many of its postings have German titles or name only the technology
+ARBEITSAGENTUR_TERMS = (
+    "KI Engineer", "KI Entwickler", "Künstliche Intelligenz", "Machine Learning", "Deep Learning", "LLM",
+    "Generative AI", "Agentic AI", "NLP", "AI Developer",
+)
 
 
 def _build_scrapers(cfg, db_path: Path) -> list:
@@ -71,7 +76,7 @@ def _build_scrapers(cfg, db_path: Path) -> list:
     # Arbeitnow: Germany tech jobs, free API
     scrapers.append(ArbeitnowScraper(db_path))
     # Bundesagentur für Arbeit: keyword search over all German postings, public API
-    scrapers.append(ArbeitsagenturScraper(db_path))
+    scrapers.append(ArbeitsagenturScraper(db_path, extra_terms=ARBEITSAGENTUR_TERMS))
     # EnglishJobs.de: English-speaking jobs in Germany, HTML listing
     scrapers.append(EnglishJobsScraper(db_path))
     # Remotive: remote ML/AI roles globally, free API

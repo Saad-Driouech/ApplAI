@@ -348,8 +348,27 @@ class TestArbeitsagentur:
 
         scraper = ArbeitsagenturScraper.__new__(ArbeitsagenturScraper)
         scraper._max_pages, scraper._page_size, scraper._days = 3, 2, 7
+        scraper._extra_terms = ()
         scraper._known = lambda refs: set(refs) & set(known)
         return scraper
+
+    def test_searches_the_extra_terms_after_the_query(self, monkeypatch):
+        scraper = self._scraper()
+        scraper._extra_terms = ("KI Engineer",)
+        searches = {
+            ("AI Engineer", 1): {"maxErgebnisse": 1, "ergebnisliste": [_ba_hit("a")]},
+            ("KI Engineer", 1): {"maxErgebnisse": 2, "ergebnisliste": [_ba_hit("a"), _ba_hit("b", title="KI-Engineer")]},
+        }
+        monkeypatch.setattr(scraper, "_get", self._fake_get(searches, {"a": {}, "b": {}}, []))
+
+        assert [j["external_id"] for j in scraper._fetch_jobs("AI Engineer", "Germany")] == ["a", "b"]
+
+    def test_pipeline_searches_german_terms(self, tmp_path):
+        from src.pipeline import ARBEITSAGENTUR_TERMS, _build_scrapers
+
+        cfg = SimpleNamespace(adzuna=SimpleNamespace(enabled=False))
+        [scraper] = [s for s in _build_scrapers(cfg, tmp_path / "t.db") if s.source_name == "arbeitsagentur"]
+        assert scraper._extra_terms == ARBEITSAGENTUR_TERMS and "KI Engineer" in ARBEITSAGENTUR_TERMS
 
     def _fake_get(self, searches, details, calls):
         def fake_get(url, params=None, headers=None):
