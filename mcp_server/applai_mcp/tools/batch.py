@@ -12,7 +12,8 @@ from applai_mcp.models import JobsAdded, JobScoreInput, JobsToScore, NewJob, Sco
 from applai_mcp.state import state
 from applai_mcp.tools.scoring import job_payload
 
-MAX_BATCH = 30
+MAX_JOBS = 15  # with descriptions of up to 8000 characters, more can exceed the client's result limit
+MAX_SCORES = 30
 MAX_NEW_JOBS = 25
 # Changes job statuses in ApplAI only; a stored score is not overwritten by a repeat call
 STORE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -43,7 +44,7 @@ def register(server: MCPServer) -> None:
     @server.tool(annotations=STORE)
     async def list_jobs_to_score(
         ctx: Context,
-        limit: Annotated[int, Field(ge=1, le=MAX_BATCH, description="Maximum jobs to return")] = MAX_BATCH,
+        limit: Annotated[int, Field(ge=1, le=MAX_JOBS, description="Maximum jobs to return")] = MAX_JOBS,
     ) -> JobsToScore:
         """
         Scraped jobs waiting for a score, with the scoring rubric, profile and threshold. First runs the
@@ -59,7 +60,7 @@ def register(server: MCPServer) -> None:
     @server.tool(annotations=STORE)
     async def record_scores(
         ctx: Context,
-        scores: Annotated[list[JobScoreInput], Field(min_length=1, max_length=MAX_BATCH)],
+        scores: Annotated[list[JobScoreInput], Field(min_length=1, max_length=MAX_SCORES)],
     ) -> ScoresRecorded:
         """
         Store your scores for jobs from list_jobs_to_score. Jobs at or above the threshold become

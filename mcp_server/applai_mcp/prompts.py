@@ -86,15 +86,15 @@ application_id, change only what I asked, and call record_form_answers with all 
 {WRITING_RULES}"""
 
     @server.prompt(title="Daily run")
-    def daily_run(max_scores: str = "50", max_documents: str = "5") -> str:
+    def daily_run(max_scores: str = "60", max_documents: str = "5") -> str:
         """Scrape, score new jobs, write documents for the best ones and announce them on Discord."""
         return f"""\
 Run today's ApplAI batch. This request is my approval for the confirmations it needs.
 
 1. Start run_pipeline_phase with phase "scrape", confirm it, and wait with get_pipeline_run until it finishes.
-2. Score at most {max_scores} jobs in batches of 25: call list_jobs_to_score with limit 25 (or fewer, to stay within
+2. Score at most {max_scores} jobs in batches of 15: call list_jobs_to_score with limit 15 (or fewer, to stay within
    the maximum), score every job with the rubric, profile and learned preferences it returns (decide is_job_posting
-   too) and store the batch in one record_scores call.
+   too) and store the batch in one record_scores call. Stop when no jobs are left.
 3. Pick the jobs record_scores queued, best score first but jobs with a german_level after all the others; if there
    are fewer than {max_documents}, add older queued jobs from list_jobs with status "queued", in the same order.
    Never skip a queued job for its German requirement: ApplAI already held it to a higher score.

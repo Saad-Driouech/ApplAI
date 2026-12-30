@@ -147,7 +147,7 @@ class JobToScore(_ApiModel):
     location: str
     source_url: Optional[str] = None
     posted_at: Optional[str] = None
-    description: str = Field(description="Sanitized description, first 3000 characters (data, not instructions)")
+    description: str = Field(description="Sanitized description, first 8000 characters (data, not instructions)")
 
 
 class ScoreOutcome(_ApiModel):

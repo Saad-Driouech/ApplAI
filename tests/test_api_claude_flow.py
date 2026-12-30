@@ -185,13 +185,13 @@ class TestScoringFlow:
         assert _row(cfg, "good")["status"] == "new"
 
     def test_to_score_lists_new_jobs_with_clean_descriptions(self, client, cfg):
-        _insert(cfg, "j1", description=JD * 10)
+        _insert(cfg, "j1", description=JD * 100)
         _insert(cfg, "j2", status="queued", score=8.0)
         body = client.get("/jobs/to-score", headers=KEY).json()
         assert body["count"] == 1
         job = body["jobs"][0]
         assert job["id"] == "j1" and job["location"] == "Berlin, DE"
-        assert len(job["description"]) == 3000
+        assert len(job["description"]) == 8000
 
     def test_to_score_puts_added_jobs_and_ai_titles_first(self, client, cfg):
         for day, job_id, title, source in ((1, "old_ai", "AI Engineer", "ats"), (2, "added", "Platform Engineer", "mcp"),

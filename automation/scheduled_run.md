@@ -15,10 +15,10 @@ Nothing is sent to a company: every application waits in my dashboard until I de
 1. **Scrape.** Call `run_pipeline_phase` with phase `scrape`, confirm it, then poll `get_pipeline_run` with the
    `run_id` about every 30 seconds until it is no longer `running`. It takes a few minutes (Arbeitsagentur
    details and the watched companies' job boards).
-2. **Score.** Call `list_jobs_to_score` with limit 25; it returns the most promising jobs first. Score every job
-   from 0 to 10 with the rubric, profile and learned preferences it returns, and decide `is_job_posting`. Store all
-   25 scores in one `record_scores` call with `scored_by` set to the model you are running on. Then do a second batch
-   of 25.
+2. **Score.** Call `list_jobs_to_score` with limit 15; it returns the most promising jobs first. Score every job
+   from 0 to 10 with the rubric, profile and learned preferences it returns, and decide `is_job_posting`. Store the
+   batch's scores in one `record_scores` call with `scored_by` set to the model you are running on. Repeat until no
+   jobs are left, for at most 4 batches.
 3. **Write.** Take the jobs `record_scores` queued, best score first, but jobs with a `german_level` after all the
    others. If there are fewer than 5, add older queued jobs from `list_jobs` with status `queued`, in the same order.
    A queued job that requires German is wanted: ApplAI already held it to a higher score, so never skip it for its

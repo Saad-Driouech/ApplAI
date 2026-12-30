@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from applai_mcp.tools.batch import MAX_JOBS
+
 pytestmark = pytest.mark.anyio
 
 PLAYBOOK = Path(__file__).resolve().parents[2] / "automation" / "scheduled_run.md"
@@ -19,7 +21,8 @@ async def test_playbook_uses_every_tool_of_daily_run(make_client):
     assert {"run_pipeline_phase", "list_jobs_to_score", "record_scores", "generate_application"} <= named
     assert sorted(t for t in named if f"`{t}`" not in playbook) == []
     for text in (text, playbook):
-        assert "limit 25" in text and "at most 5 jobs" in text
+        assert f"limit {MAX_JOBS}" in text and "at most 5 jobs" in text
+
 
 async def test_status_check_names_only_its_four_tools(make_client):
     async with make_client() as client:

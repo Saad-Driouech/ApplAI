@@ -176,7 +176,7 @@ Create both at claude.ai/code/routines (the repo has to be on GitHub with `autom
 - Connectors: **ApplAI only**.
 - Click **Run now** once and compare its summary with `/stats`.
 
-The playbook is [`automation/scheduled_run.md`](../automation/scheduled_run.md). It caps a run at 50 scores and 5 documents. To change that, add a line such as "At most 1 document per run" to the prompt. Watch claude.ai/settings/usage in the first week.
+The playbook is [`automation/scheduled_run.md`](../automation/scheduled_run.md). It caps a run at 60 scores and 5 documents. To change that, add a line such as "At most 1 document per run" to the prompt. Watch claude.ai/settings/usage in the first week.
 
 **Gmail status check**
 - Repository: `applai`. Prompt: `Follow automation/status_check.md`. Model: Sonnet.
